@@ -47,6 +47,17 @@ def test_backend_waits_for_db_and_minio_health() -> None:
     assert depends_on["minio"]["condition"] == "service_healthy"
 
 
+def test_backend_and_frontend_use_volume_mounts_for_hot_reload() -> None:
+    compose = load_compose()
+    backend = compose["services"]["backend"]
+    frontend = compose["services"]["frontend"]
+
+    assert "./backend:/app" in backend["volumes"]
+    assert "--reload" in backend["command"]
+    assert "./frontend:/app" in frontend["volumes"]
+    assert "--host 0.0.0.0" in frontend["command"]
+
+
 def test_env_example_contains_all_prd_section_6_variables() -> None:
     env_path = ROOT / ".env.example"
     assert env_path.exists(), ".env.example must exist"
