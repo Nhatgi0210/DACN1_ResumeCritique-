@@ -35,6 +35,7 @@ def test_minio_exposes_api_console_and_has_healthcheck() -> None:
     ports = {str(port) for port in minio["ports"]}
 
     assert "9000:9000" in ports
+    assert "9001:9001" in ports
     assert "healthcheck" in minio
 
 
