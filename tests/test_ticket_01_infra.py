@@ -56,6 +56,7 @@ def test_backend_and_frontend_use_volume_mounts_for_hot_reload() -> None:
     assert "--reload" in backend["command"]
     assert "./frontend:/app" in frontend["volumes"]
     assert "--host 0.0.0.0" in frontend["command"]
+    assert frontend["environment"]["CHOKIDAR_USEPOLLING"] == "true"
 
 
 def test_env_example_contains_all_prd_section_6_variables() -> None:
