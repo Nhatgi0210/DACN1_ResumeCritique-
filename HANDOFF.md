@@ -334,15 +334,36 @@ Cụ thể:
 - Claude nhắc bạn khi nào cần xóa chat Codex trước khi review.
 - Claude viết sẵn prompt Goal cho từng ticket thay vì để bạn tự nghĩ.
 
-Ví dụ cách Claude nên trả lời sau khi đọc `HANDOFF.md`:
+### Về review code
+
+Claude KHÔNG yêu cầu bạn paste `git diff` vào conversation. Thay vào đó, Claude viết sẵn prompt review hoàn chỉnh để bạn mang sang dùng với Codex.
+
+Quy trình đúng:
+1. Bạn nói với Claude: "TICKET-09 xong, cần review".
+2. Claude viết sẵn prompt review đầy đủ cho `TICKET-09`.
+3. Bạn copy prompt đó.
+4. Mở Codex conversation mới, paste prompt vào.
+5. Codex tự đọc repo và review.
+6. Bạn paste kết quả review vào conversation Claude.
+7. Claude đọc kết quả và hướng dẫn bước tiếp theo.
+
+Prompt review Claude viết ra phải có đủ:
+- Yêu cầu Codex đọc file ticket cụ thể trong `kanban`.
+- Yêu cầu Codex chạy `git diff` đúng số commit.
+- 4 tiêu chí review theo loại ticket từ Section 11.
+- Format output: `APPROVE`/`REQUEST_CHANGES` + `[CRITICAL/MAJOR/MINOR] file:line mô tả`.
+
+Ví dụ prompt Claude viết cho `TICKET-09`:
 
 ```text
-TICKET-09 đã xong, bước tiếp theo là review.
-Làm theo 3 bước sau:
-1. Xóa chat history trong Codex
-2. Mở conversation Codex mới, chạy lệnh này để lấy diff:
-   git diff HEAD~4 HEAD
-3. Paste diff vào đây cùng với nội dung TICKET-09
-   từ kanban/TICKET-09-11.md
-Tôi sẽ review ngay khi bạn paste vào.
+Bạn là senior code reviewer. Đọc kanban/TICKET-09-11.md (phần TICKET-09) và review 4 commit gần nhất trên branch này theo tiêu chí Backend ML ticket trong HANDOFF.md:
+- Output shape và value range đúng spec (80,) và [0,1]
+- Không duplicate logic từ parser/taxonomy
+- Singleton pattern đúng
+- Test dùng fixture thật, không mock toàn bộ
+
+Tự chạy:
+git diff HEAD~4 HEAD
+
+Output: APPROVE/REQUEST_CHANGES + [CRITICAL/MAJOR/MINOR] file:line mô tả
 ```
