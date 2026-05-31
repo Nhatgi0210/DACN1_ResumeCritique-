@@ -1,5 +1,9 @@
 from pathlib import Path
 
+import fitz
+import pytest
+
+from app.ml.cv_parser import ParseError
 from app.ml.cv_parser import parse_cv_to_json
 
 
@@ -78,3 +82,13 @@ def test_parse_docx_resume_returns_complete_cv_json() -> None:
     assert contact["name"] == "Sebastian Villa Cuellar"
     assert "Texas A&M University" in cv_json["education"]["institution"]
     assert cv_json["experience"]
+
+
+def test_parse_scan_pdf_raises_parse_error() -> None:
+    document = fitz.open()
+    document.new_page()
+    scan_pdf_bytes = document.tobytes()
+    document.close()
+
+    with pytest.raises(ParseError, match="Không thể trích xuất text từ CV scan"):
+        parse_cv_to_json(scan_pdf_bytes, PDF_CONTENT_TYPE)
