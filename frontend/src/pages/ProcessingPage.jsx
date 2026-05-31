@@ -30,7 +30,7 @@ export default function ProcessingPage({ uploadState }) {
           Resume Critique IT
         </p>
         <h1 className="mt-3 text-3xl font-bold tracking-tight">
-          Processing {analysisId}
+          Đang xử lý...
         </h1>
         <p className="mt-4 text-base text-slate-700">{uploadState.status}</p>
 
@@ -53,7 +53,7 @@ export default function ProcessingPage({ uploadState }) {
 
         <div className="mt-8">
           <div className="mb-3 flex items-center justify-between text-sm font-semibold text-slate-700">
-            <span>Progress</span>
+            <span>Tiến độ</span>
             <span>{progressPercent}%</span>
           </div>
           <div

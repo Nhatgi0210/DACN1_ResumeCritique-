@@ -49,7 +49,7 @@ describe("TICKET-06 upload flow", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/processing/analysis-1");
     });
-    expect(screen.getByText(/processing analysis-1/i)).toBeInTheDocument();
+    expect(screen.getByText("Đang xử lý...")).toBeInTheDocument();
   });
 
   it("renders a four-step processing progress bar from currentStep and server label", () => {
@@ -67,12 +67,49 @@ describe("TICKET-06 upload flow", () => {
     render(<App />);
 
     expect(screen.getByText("Dang phan cum va phan loai CV...")).toBeInTheDocument();
+    expect(screen.getByText("Tiến độ")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "75");
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText("Parse")).toBeInTheDocument();
     expect(screen.getByText("Score")).toBeInTheDocument();
     expect(screen.getByText("Cluster")).toBeInTheDocument();
     expect(screen.getByText("Feedback")).toBeInTheDocument();
+  });
+
+  it("maps processing currentStep 1 to 25% progress", () => {
+    useUpload.mockReturnValue({
+      upload: vi.fn(),
+      status: "Dang parse CV...",
+      currentStep: 1,
+      analysisId: "analysis-step-1",
+      result: null,
+      error: null,
+      retry: vi.fn(),
+    });
+    window.history.pushState({}, "", "/processing/analysis-step-1");
+
+    render(<App />);
+
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByText("25%")).toBeInTheDocument();
+  });
+
+  it("maps processing currentStep 2 to 50% progress", () => {
+    useUpload.mockReturnValue({
+      upload: vi.fn(),
+      status: "Dang cham diem CV...",
+      currentStep: 2,
+      analysisId: "analysis-step-2",
+      result: null,
+      error: null,
+      retry: vi.fn(),
+    });
+    window.history.pushState({}, "", "/processing/analysis-step-2");
+
+    render(<App />);
+
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.getByText("50%")).toBeInTheDocument();
   });
 
   it("navigates to result stub JSON when processing is done", async () => {
