@@ -1,0 +1,137 @@
+import asyncio
+import importlib
+import os
+import time
+from collections.abc import AsyncIterator, Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+
+TEST_DATABASE_URL = os.getenv(
+    "TICKET04_TEST_DATABASE_URL",
+    "postgresql+asyncpg://postgres:postgres@localhost:5432/resume_critique_ticket04_test",
+)
+
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ.setdefault("MINIO_ENDPOINT", "localhost:9000")
+os.environ.setdefault("MINIO_ACCESS_KEY", "minioadmin")
+os.environ.setdefault("MINIO_SECRET_KEY", "minioadmin")
+os.environ.setdefault("MINIO_BUCKET_NAME", "cv-uploads-ticket04-test")
+os.environ.setdefault("MINIO_USE_SSL", "false")
+os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
+os.environ.setdefault("JWT_SECRET_KEY", "x" * 32)
+
+from app.db.base import Base  # noqa: E402
+from app.db.session import get_db_session  # noqa: E402
+from app.main import app  # noqa: E402
+
+importlib.import_module("app.db.models")
+
+
+def _database_name(database_url: str) -> str:
+    return database_url.rsplit("/", maxsplit=1)[-1].split("?", maxsplit=1)[0]
+
+
+def _assert_test_database(database_url: str) -> None:
+    database_name = _database_name(database_url)
+    if "test" not in database_name:
+        raise RuntimeError(
+            "TICKET-04 API tests refuse to reset a database whose name "
+            "does not contain 'test'"
+        )
+
+
+def _maintenance_database_url(database_url: str) -> str:
+    return make_url(database_url).set(database="postgres").render_as_string(
+        hide_password=False
+    )
+
+
+async def _ensure_test_database_exists() -> None:
+    _assert_test_database(TEST_DATABASE_URL)
+    database_name = _database_name(TEST_DATABASE_URL)
+    engine = create_async_engine(
+        _maintenance_database_url(TEST_DATABASE_URL),
+        isolation_level="AUTOCOMMIT",
+    )
+    try:
+        async with engine.begin() as connection:
+            exists = await connection.scalar(
+                text("SELECT 1 FROM pg_database WHERE datname = :database_name"),
+                {"database_name": database_name},
+            )
+            if exists is None:
+                await connection.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+    finally:
+        await engine.dispose()
+
+
+async def _reset_schema() -> None:
+    await _ensure_test_database_exists()
+    engine = create_async_engine(TEST_DATABASE_URL)
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.drop_all)
+            await connection.run_sync(Base.metadata.create_all)
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    asyncio.run(_reset_schema())
+    engine = create_async_engine(TEST_DATABASE_URL)
+    sessionmaker = async_sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async def override_db_session() -> AsyncIterator[AsyncSession]:
+        async with sessionmaker() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
+        asyncio.run(engine.dispose())
+
+
+def test_upload_returns_processing_response_under_500ms(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        return f"cv/test_{filename}"
+
+    async def fake_run_pipeline_stub(analysis_id) -> None:  # noqa: ANN001
+        return None
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+
+    started_at = time.perf_counter()
+    response = client.post(
+        "/api/cv/upload",
+        files={"file": ("resume.pdf", b"%PDF-1.4 test resume", "application/pdf")},
+        data={"jd_text": "Backend developer role"},
+    )
+    elapsed_ms = (time.perf_counter() - started_at) * 1000
+
+    assert response.status_code == 200, response.text
+    assert elapsed_ms < 500
+    payload = response.json()
+    assert payload["status"] == "processing"
+    assert isinstance(payload["analysis_id"], str)
