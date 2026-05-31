@@ -70,4 +70,58 @@ describe("useUpload", () => {
       `${API_BASE_URL}/api/cv/analysis-1/status`,
     );
   });
+
+  it("mirrors step_label/current_step and fetches a VS-1 fallback result when done result is unavailable", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-2", status: "processing" }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "processing",
+        current_step: 2,
+        step_label: "Dang tinh diem va trich xuat dac trung...",
+        error_message: null,
+      }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "done",
+        current_step: 4,
+        step_label: "Hoan tat phan tich CV.",
+        error_message: null,
+      }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse(
+        { detail: "Analysis endpoint not implemented yet" },
+        { status: 404 },
+      ),
+    );
+
+    const { result } = renderHook(() => useUpload());
+
+    await act(async () => {
+      await result.current.upload(file);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(result.current.status).toBe("Dang tinh diem va trich xuat dac trung...");
+    expect(result.current.currentStep).toBe(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      4,
+      `${API_BASE_URL}/api/cv/analysis-2`,
+    );
+    expect(result.current.status).toBe("Hoan tat phan tich CV.");
+    expect(result.current.currentStep).toBe(4);
+    expect(result.current.result).toEqual({
+      analysis_id: "analysis-2",
+      status: "done",
+    });
+  });
 });

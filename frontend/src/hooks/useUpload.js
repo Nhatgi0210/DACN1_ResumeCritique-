@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 const POLL_INTERVAL_MS = 3000;
+const FALLBACK_RESULT_STATUSES = new Set([404, 501]);
 
 export function useUpload() {
   const [status, setStatus] = useState("idle");
@@ -20,27 +21,49 @@ export function useUpload() {
     }
   }, []);
 
-  const pollStatus = useCallback(async (nextAnalysisId) => {
-    const response = await fetch(
-      `${API_BASE_URL}/api/cv/${nextAnalysisId}/status`,
-    );
-    if (!response.ok) {
-      throw new Error("Khong the lay trang thai phan tich CV.");
+  const fetchResult = useCallback(async (nextAnalysisId) => {
+    const response = await fetch(`${API_BASE_URL}/api/cv/${nextAnalysisId}`);
+    if (response.ok) {
+      return response.json();
     }
-
-    const payload = await response.json();
-    setStatus(payload.step_label || payload.status);
-    setCurrentStep(payload.current_step ?? 0);
+    if (FALLBACK_RESULT_STATUSES.has(response.status)) {
+      return { analysis_id: nextAnalysisId, status: "done" };
+    }
+    throw new Error("Khong the lay ket qua phan tich CV.");
   }, []);
 
   const schedulePoll = useCallback(
-    (nextAnalysisId) => {
+    (nextAnalysisId, pollAttempt = 0) => {
       clearPollTimer();
       pollTimerRef.current = setTimeout(() => {
-        void pollStatus(nextAnalysisId);
+        void pollStatus(nextAnalysisId, pollAttempt);
       }, POLL_INTERVAL_MS);
     },
-    [clearPollTimer, pollStatus],
+    [clearPollTimer],
+  );
+
+  const pollStatus = useCallback(
+    async (nextAnalysisId, pollAttempt = 0) => {
+      const response = await fetch(
+        `${API_BASE_URL}/api/cv/${nextAnalysisId}/status`,
+      );
+      if (!response.ok) {
+        throw new Error("Khong the lay trang thai phan tich CV.");
+      }
+
+      const payload = await response.json();
+      setStatus(payload.step_label || payload.status);
+      setCurrentStep(payload.current_step ?? 0);
+
+      if (payload.status === "done") {
+        clearPollTimer();
+        setResult(await fetchResult(nextAnalysisId));
+        return;
+      }
+
+      schedulePoll(nextAnalysisId, pollAttempt + 1);
+    },
+    [clearPollTimer, fetchResult, schedulePoll],
   );
 
   const upload = useCallback(
