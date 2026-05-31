@@ -1,7 +1,9 @@
+from io import BytesIO
 from pathlib import Path
 
 import fitz
 import pytest
+from docx import Document
 
 from app.ml.cv_parser import ParseError
 from app.ml.cv_parser import parse_cv_to_json
@@ -12,6 +14,15 @@ PDF_CONTENT_TYPE = "application/pdf"
 DOCX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
+
+
+def _make_docx_bytes(lines: list[str]) -> bytes:
+    document = Document()
+    for line in lines:
+        document.add_paragraph(line)
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
 
 
 def _read_fixture(filename: str) -> bytes:
@@ -94,6 +105,23 @@ def test_parse_scan_pdf_raises_parse_error() -> None:
         parse_cv_to_json(scan_pdf_bytes, PDF_CONTENT_TYPE)
 
 
+def test_parse_unsupported_content_type_raises_parse_error() -> None:
+    with pytest.raises(ParseError, match="Định dạng CV không được hỗ trợ"):
+        parse_cv_to_json(b"plain text resume", "text/plain")
+
+
+def test_parse_empty_pdf_raises_invalid_pdf_parse_error() -> None:
+    with pytest.raises(ParseError, match="file PDF không hợp lệ hoặc bị hỏng"):
+        parse_cv_to_json(b"", PDF_CONTENT_TYPE)
+
+
+def test_parse_corrupt_pdf_raises_invalid_pdf_parse_error() -> None:
+    corrupt_pdf_bytes = b"%PDF-1.7\nnot a valid pdf body\n%%EOF"
+
+    with pytest.raises(ParseError, match="file PDF không hợp lệ hoặc bị hỏng"):
+        parse_cv_to_json(corrupt_pdf_bytes, PDF_CONTENT_TYPE)
+
+
 def test_parse_multi_column_pdf_resume_extracts_projects_and_skills() -> None:
     cv_json = parse_cv_to_json(
         _read_fixture("sebvc_Resume.pdf"),
@@ -105,6 +133,92 @@ def test_parse_multi_column_pdf_resume_extracts_projects_and_skills() -> None:
     assert cv_json["projects"]
     assert "C++" in cv_json["skills"]["languages"]
     assert "Git" in cv_json["skills"]["tools"]
+
+
+def test_parse_vietnamese_headings_extracts_sections() -> None:
+    cv_json = parse_cv_to_json(
+        _make_docx_bytes(
+            [
+                "Nguyen Van A",
+                "nguyen@example.com",
+                "Giới thiệu",
+                "Kỹ sư phần mềm backend tập trung vào API và hệ thống dữ liệu.",
+                "Kỹ năng",
+                "Python, FastAPI, PostgreSQL, Docker",
+                "Kinh nghiệm",
+                "Backend Developer",
+                "Example Corp",
+                "- Xây dựng API FastAPI và triển khai Docker.",
+                "Dự án",
+                "Resume Analyzer",
+                "Ứng dụng phân tích CV bằng Python.",
+                "Học vấn",
+                "Example University",
+                "Bachelor of Science in Computer Science",
+                "Chứng chỉ",
+                "AWS Certified Cloud Practitioner",
+            ],
+        ),
+        DOCX_CONTENT_TYPE,
+    )
+
+    _assert_cv_json_shape(cv_json)
+    assert cv_json["summary"] == (
+        "Kỹ sư phần mềm backend tập trung vào API và hệ thống dữ liệu."
+    )
+    assert cv_json["experience"][0]["title"] == "Backend Developer"
+    assert cv_json["projects"][0]["name"] == "Resume Analyzer"
+    assert cv_json["education"]["institution"] == "Example University"
+    assert cv_json["certifications"] == ["AWS Certified Cloud Practitioner"]
+
+
+def test_parse_vietnamese_unaccented_headings_extracts_sections() -> None:
+    cv_json = parse_cv_to_json(
+        _make_docx_bytes(
+            [
+                "Tran Thi B",
+                "tran@example.com",
+                "Gioi thieu",
+                "Lập trình viên quan tâm đến robotics và mô phỏng.",
+                "Ky nang",
+                "Python, ROS, Julia, Simulink",
+                "Kinh nghiem",
+                "Robotics Intern",
+                "Automation Lab",
+                "- Xây dựng mô phỏng điều khiển robot.",
+                "Du an",
+                "Robot Control Toolkit",
+                "Hoc van",
+                "Example University",
+            ],
+        ),
+        DOCX_CONTENT_TYPE,
+    )
+
+    _assert_cv_json_shape(cv_json)
+    assert cv_json["summary"] == "Lập trình viên quan tâm đến robotics và mô phỏng."
+    assert cv_json["experience"][0]["title"] == "Robotics Intern"
+    assert cv_json["projects"][0]["name"] == "Robot Control Toolkit"
+
+
+def test_unrecognized_skills_are_populated_in_other_bucket() -> None:
+    cv_json = parse_cv_to_json(
+        _make_docx_bytes(
+            [
+                "Tran Thi B",
+                "tran@example.com",
+                "Skills",
+                "Python, ROS, Julia, Simulink",
+                "Education",
+                "Example University",
+            ],
+        ),
+        DOCX_CONTENT_TYPE,
+    )
+
+    _assert_cv_json_shape(cv_json)
+    assert "Python" in cv_json["skills"]["languages"]
+    assert {"ROS", "Julia", "Simulink"}.issubset(cv_json["skills"]["other"])
 
 
 def test_resume_without_skills_section_keeps_valid_empty_skill_buckets() -> None:

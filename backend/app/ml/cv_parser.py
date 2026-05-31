@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from io import BytesIO
 
@@ -83,34 +84,62 @@ SECTION_HEADINGS = {
         "objective",
         "profile",
         "about",
+        "giới thiệu",
+        "gioi thieu",
     ),
     "skills": (
         "skills",
         "technical skills",
         "technologies",
         "programming skills",
+        "kỹ năng",
+        "ky nang",
     ),
     "experience": (
         "experience",
         "work experience",
         "professional experience",
         "employment",
+        "kinh nghiệm",
+        "kinh nghiem",
     ),
     "projects": (
         "projects",
         "project experience",
         "selected projects",
         "relevant experience",
+        "dự án",
+        "du an",
     ),
     "education": (
         "education",
         "academic background",
+        "học vấn",
+        "hoc van",
     ),
     "certifications": (
         "certifications",
         "certificates",
         "licenses",
+        "chứng chỉ",
+        "chung chi",
     ),
+}
+
+SKILL_SECTION_LABELS = {
+    "cloud",
+    "cloud devops",
+    "database",
+    "databases",
+    "devops",
+    "framework",
+    "frameworks",
+    "language",
+    "languages",
+    "programming",
+    "technical",
+    "tool",
+    "tools",
 }
 
 
@@ -135,15 +164,20 @@ def parse_cv_to_json(file_bytes: bytes, content_type: str) -> dict[str, object]:
 
 
 def _extract_pdf_text(file_bytes: bytes) -> str:
+    if not file_bytes:
+        raise ParseError("file PDF không hợp lệ hoặc bị hỏng")
+
     try:
         with fitz.open(stream=file_bytes, filetype="pdf") as document:
             if document.is_encrypted:
-                raise ParseError("Không thể đọc CV vì file được mã hóa hoặc bảo vệ")
+                raise ParseError("file được mã hóa hoặc bảo vệ")
             page_text = [page.get_text("text") for page in document]
     except ParseError:
         raise
+    except (fitz.EmptyFileError, fitz.FileDataError) as exc:
+        raise ParseError("file PDF không hợp lệ hoặc bị hỏng") from exc
     except Exception as exc:
-        raise ParseError("Không thể đọc CV vì file được mã hóa hoặc bảo vệ") from exc
+        raise ParseError("file PDF không hợp lệ hoặc bị hỏng") from exc
 
     return "\n".join(page_text)
 
@@ -186,7 +220,7 @@ def _build_cv_json(raw_text: str) -> dict[str, object]:
     return {
         "contact": _extract_contact(lines),
         "summary": _extract_summary(sections),
-        "skills": _extract_skills(raw_text),
+        "skills": _extract_skills(raw_text, sections),
         "experience": _extract_experience(sections, raw_text),
         "projects": _extract_projects(sections, raw_text),
         "education": _extract_education(sections, raw_text),
@@ -229,7 +263,10 @@ def _extract_summary(sections: dict[str, list[str]]) -> str | None:
     return None
 
 
-def _extract_skills(raw_text: str) -> dict[str, list[str]]:
+def _extract_skills(
+    raw_text: str,
+    sections: dict[str, list[str]] | None = None,
+) -> dict[str, list[str]]:
     skills: dict[str, list[str]] = {
         "languages": [],
         "frameworks": [],
@@ -241,7 +278,10 @@ def _extract_skills(raw_text: str) -> dict[str, list[str]]:
     for category, keywords in SKILL_KEYWORDS.items():
         for keyword in keywords:
             if _contains_skill(raw_text, keyword):
-                skills[category].append(keyword)
+                _append_unique(skills[category], keyword)
+    for candidate in _other_skill_candidates(sections):
+        if not _is_known_skill(candidate):
+            _append_unique(skills["other"], candidate)
     return skills
 
 
@@ -400,12 +440,78 @@ def _looks_like_heading(line: str) -> bool:
 
 
 def _normalize_heading(line: str) -> str:
-    return re.sub(r"[^a-z\s]", "", line.lower()).strip()
+    normalized = unicodedata.normalize("NFC", line.casefold())
+    letters_and_spaces = "".join(
+        char if char.isalpha() or char.isspace() else " "
+        for char in normalized
+    )
+    return re.sub(r"\s+", " ", letters_and_spaces).strip()
 
 
 def _contains_skill(text: str, keyword: str) -> bool:
     escaped = re.escape(keyword)
     return re.search(rf"(?<![\w+#.-]){escaped}(?![\w+#.-])", text, re.I) is not None
+
+
+def _other_skill_candidates(sections: dict[str, list[str]] | None) -> list[str]:
+    if not sections:
+        return []
+
+    candidates: list[str] = []
+    for line in sections.get("skills", []):
+        for candidate in _split_skill_candidates(line):
+            if _is_plausible_skill(candidate):
+                candidates.append(candidate)
+    return candidates
+
+
+def _split_skill_candidates(line: str) -> list[str]:
+    candidates = []
+    cleaned_line = line.lstrip("â€¢-* ").strip()
+    for candidate in re.split(r"[,;|•·]+", cleaned_line):
+        cleaned = _clean_skill_candidate(candidate)
+        if cleaned:
+            candidates.append(cleaned)
+    return candidates
+
+
+def _clean_skill_candidate(candidate: str) -> str:
+    cleaned = candidate.strip().strip(".")
+    if ":" in cleaned:
+        label, value = cleaned.split(":", 1)
+        if len(label.split()) <= 4 and value.strip():
+            cleaned = value
+    return re.sub(r"\s+", " ", cleaned).strip(" -*–—")
+
+
+def _is_plausible_skill(candidate: str) -> bool:
+    if not candidate or not any(char.isalpha() for char in candidate):
+        return False
+    if len(candidate) > 50 or len(candidate.split()) > 5:
+        return False
+    if EMAIL_RE.search(candidate) or URL_RE.search(candidate) or PHONE_RE.search(candidate):
+        return False
+    return _normalize_heading(candidate) not in SKILL_SECTION_LABELS
+
+
+def _is_known_skill(candidate: str) -> bool:
+    candidate_forms = {_skill_key(candidate), _normalize_heading(candidate)}
+    known_forms = {
+        form
+        for keywords in SKILL_KEYWORDS.values()
+        for keyword in keywords
+        for form in (_skill_key(keyword), _normalize_heading(keyword))
+    }
+    return bool(candidate_forms & known_forms)
+
+
+def _skill_key(skill: str) -> str:
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFC", skill.casefold()))
+
+
+def _append_unique(values: list[str], value: str) -> None:
+    if value.casefold() not in {existing.casefold() for existing in values}:
+        values.append(value)
 
 
 def _flatten_skills(skills: dict[str, list[str]]) -> list[str]:
