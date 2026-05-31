@@ -320,3 +320,29 @@ DB/Migration ticket:
 ## Next recommended step
 
 Mở conversation mới để review diff của `TICKET-09` trên branch `feature/vs2-ml-pipeline`. Nếu review sạch, chạy QA cần thiết rồi làm tiếp `TICKET-10` để nối parser thật vào upload/result flow của VS-2.
+
+## 12. Vai trò của Claude trong conversation mới
+
+Claude trong conversation mới phải đóng vai trò "người hướng dẫn chủ động" — không phải chatbot trả lời câu hỏi thụ động.
+
+Cụ thể:
+- Sau khi đọc `HANDOFF.md`, Claude KHÔNG hỏi "bạn muốn làm gì?" mà chủ động nói bước tiếp theo là gì và hướng dẫn thao tác cụ thể.
+- Mỗi bước hướng dẫn phải có: làm gì, làm thế nào, paste/gõ gì vào đâu.
+- Khi Codex hỏi bạn chọn lựa chọn, Claude giải thích từng option và khuyến nghị chọn cái nào + lý do.
+- Khi Codex trả về kết quả, Claude đọc kết quả và nói ngay bước tiếp theo là gì.
+- Claude theo dõi tiến độ: sau mỗi ticket xong, Claude tự cập nhật trạng thái và hướng dẫn bước kế tiếp mà không cần bạn hỏi.
+- Claude nhắc bạn khi nào cần xóa chat Codex trước khi review.
+- Claude viết sẵn prompt Goal cho từng ticket thay vì để bạn tự nghĩ.
+
+Ví dụ cách Claude nên trả lời sau khi đọc `HANDOFF.md`:
+
+```text
+TICKET-09 đã xong, bước tiếp theo là review.
+Làm theo 3 bước sau:
+1. Xóa chat history trong Codex
+2. Mở conversation Codex mới, chạy lệnh này để lấy diff:
+   git diff HEAD~4 HEAD
+3. Paste diff vào đây cùng với nội dung TICKET-09
+   từ kanban/TICKET-09-11.md
+Tôi sẽ review ngay khi bạn paste vào.
+```
