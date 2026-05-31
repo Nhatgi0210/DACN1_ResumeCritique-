@@ -1,0 +1,73 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useUpload } from "./useUpload";
+
+const API_BASE_URL = "http://localhost:8000";
+
+function jsonResponse(payload, init = {}) {
+  return Promise.resolve(
+    new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+      ...init,
+    }),
+  );
+}
+
+describe("useUpload", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    globalThis.fetch = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("uploads multipart data, stores the analysis id, and starts polling automatically", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-1", status: "processing" }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "processing",
+        current_step: 1,
+        step_label: "Dang trich xuat text tu CV...",
+        error_message: null,
+      }),
+    );
+
+    const { result } = renderHook(() => useUpload());
+
+    await act(async () => {
+      await result.current.upload(file, "Backend role");
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      1,
+      `${API_BASE_URL}/api/cv/upload`,
+      expect.objectContaining({
+        method: "POST",
+        body: expect.any(FormData),
+      }),
+    );
+    const uploadBody = globalThis.fetch.mock.calls[0][1].body;
+    expect(uploadBody.get("file")).toBe(file);
+    expect(uploadBody.get("jd_text")).toBe("Backend role");
+    expect(result.current.analysisId).toBe("analysis-1");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      2,
+      `${API_BASE_URL}/api/cv/analysis-1/status`,
+    );
+  });
+});

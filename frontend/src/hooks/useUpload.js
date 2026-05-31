@@ -1,0 +1,93 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const POLL_INTERVAL_MS = 3000;
+
+export function useUpload() {
+  const [status, setStatus] = useState("idle");
+  const [currentStep, setCurrentStep] = useState(0);
+  const [analysisId, setAnalysisId] = useState(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [file, setFile] = useState(null);
+  const [jdText, setJdText] = useState("");
+  const pollTimerRef = useRef(null);
+
+  const clearPollTimer = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const pollStatus = useCallback(async (nextAnalysisId) => {
+    const response = await fetch(
+      `${API_BASE_URL}/api/cv/${nextAnalysisId}/status`,
+    );
+    if (!response.ok) {
+      throw new Error("Khong the lay trang thai phan tich CV.");
+    }
+
+    const payload = await response.json();
+    setStatus(payload.step_label || payload.status);
+    setCurrentStep(payload.current_step ?? 0);
+  }, []);
+
+  const schedulePoll = useCallback(
+    (nextAnalysisId) => {
+      clearPollTimer();
+      pollTimerRef.current = setTimeout(() => {
+        void pollStatus(nextAnalysisId);
+      }, POLL_INTERVAL_MS);
+    },
+    [clearPollTimer, pollStatus],
+  );
+
+  const upload = useCallback(
+    async (nextFile, nextJdText = "") => {
+      setFile(nextFile);
+      setJdText(nextJdText);
+      setError(null);
+      setResult(null);
+      setStatus("uploading");
+      setCurrentStep(0);
+
+      const formData = new FormData();
+      formData.append("file", nextFile);
+      formData.append("jd_text", nextJdText);
+
+      const response = await fetch(`${API_BASE_URL}/api/cv/upload`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!response.ok) {
+        throw new Error("Khong the upload CV.");
+      }
+
+      const payload = await response.json();
+      setAnalysisId(payload.analysis_id);
+      schedulePoll(payload.analysis_id);
+      return payload.analysis_id;
+    },
+    [schedulePoll],
+  );
+
+  const retry = useCallback(() => {
+    if (!file) {
+      return Promise.resolve(null);
+    }
+    return upload(file, jdText);
+  }, [file, jdText, upload]);
+
+  useEffect(() => clearPollTimer, [clearPollTimer]);
+
+  return {
+    upload,
+    status,
+    currentStep,
+    analysisId,
+    result,
+    error,
+    retry,
+  };
+}
