@@ -11,6 +11,8 @@ from rapidfuzz import process
 
 SkillEntry: TypeAlias = str | list[str]
 FUZZY_MATCH_THRESHOLD = 85
+FUZZY_MIN_CANDIDATE_LENGTH = 4
+MIN_ENTRIES_PER_CATEGORY = 50
 
 REQUIRED_CATEGORIES = frozenset(
     {
@@ -29,6 +31,9 @@ class SkillTaxonomy:
         self.artifact_path = artifact_path
         self.taxonomy = self._load_taxonomy(artifact_path)
         self.lookup = self._build_lookup(self.taxonomy)
+        self.fuzzy_candidates = [
+            key for key in self.lookup if len(key) >= FUZZY_MIN_CANDIDATE_LENGTH
+        ]
 
     def normalize_skill(self, raw: str) -> tuple[str, str]:
         normalized = _lookup_key(raw)
@@ -36,7 +41,7 @@ class SkillTaxonomy:
             return self.lookup[normalized]
         fuzzy_match = process.extractOne(
             normalized,
-            self.lookup.keys(),
+            self.fuzzy_candidates,
             score_cutoff=FUZZY_MATCH_THRESHOLD,
         )
         if fuzzy_match is not None:
@@ -79,6 +84,11 @@ class SkillTaxonomy:
             if not isinstance(entries, list):
                 raise RuntimeError(
                     f"Skill taxonomy category '{category}' must be a list"
+                )
+            if len(entries) < MIN_ENTRIES_PER_CATEGORY:
+                raise RuntimeError(
+                    f"Skill taxonomy category '{category}' has {len(entries)} "
+                    f"entries; minimum required is {MIN_ENTRIES_PER_CATEGORY}"
                 )
             taxonomy[category] = entries
         return taxonomy

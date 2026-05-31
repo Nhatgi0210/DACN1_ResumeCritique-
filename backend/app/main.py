@@ -27,7 +27,9 @@ app.include_router(cv_router, prefix="/api")
 
 @app.on_event("startup")
 async def startup() -> None:
+    # TODO TICKET-xx: thêm recover_stuck_jobs() sau đây
     get_skill_taxonomy()
+    # TODO TICKET-11: thêm get_model_registry() sau đây
     await ensure_bucket_exists()
 
 
