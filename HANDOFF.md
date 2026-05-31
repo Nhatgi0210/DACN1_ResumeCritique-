@@ -182,12 +182,40 @@ git diff
 git diff --cached
 ```
 
-Prompt review thường dùng trong conversation mới:
+### Prompt review chuẩn (paste vào conversation mới):
 
 ```text
-Đọc HANDOFF.md và review git diff dưới đây theo stance code review: ưu tiên bug, regression, missing tests. Findings trước, có file/line cụ thể. Đây là diff:
+"Bạn là senior code reviewer. Review code sau hoàn toàn
+khách quan — không phải người vừa viết nó.
 
-[paste git diff]
+## Code cần review (git diff):
+[paste git diff vào đây]
+
+## Ticket gốc: kanban/[TICKET-XX].md
+[paste nội dung ticket vào đây]
+
+Review theo 4 tiêu chí:
+
+1. Correctness — code có đáp ứng đúng tất cả AC không?
+   Có edge case nào bị bỏ qua không?
+
+2. TDD quality — test có chứng minh behavior thật không
+   hay chỉ check metadata/structure?
+   Test có cleanup sau khi chạy không (tránh để rác)?
+   Có red step trước green không?
+
+3. PRD consistency — response shape, schema, error message
+   có khớp PRD và .cursorrules không?
+
+4. [Tiêu chí đặc thù theo ticket — xem Section 11]
+
+Output bắt buộc:
+- Đánh giá: APPROVE / REQUEST_CHANGES
+- Nếu REQUEST_CHANGES: liệt kê từng issue theo format
+  [CRITICAL/MAJOR/MINOR] file/line: mô tả cụ thể
+- CRITICAL: bug logic, data loss, security
+- MAJOR: behavior sai, test thiếu quan trọng, PRD sai
+- MINOR: style, copy, coverage bổ sung"
 ```
 
 ## 7. Quy trình làm việc chi tiết
@@ -239,6 +267,44 @@ Nếu là review, paste thêm:
 ```text
 Hãy review theo code-review stance: findings trước, ưu tiên bug/regression/missing tests, có file/line cụ thể. Không tóm tắt dài nếu có issue.
 ```
+
+## 11. Tiêu chí review theo loại ticket
+
+Backend API ticket:
+- Correctness: request validation, response shape khớp PRD
+- Error handling: pipeline fail → status="error",
+  error_message rõ ràng
+- Security: không hardcode secret, input sanitized
+- DB: transaction đúng chỗ, không N+1 query
+
+Backend ML ticket:
+- Output shape và value range đúng spec
+- Không duplicate logic từ parser/taxonomy
+- Singleton pattern đúng (@lru_cache)
+- Test dùng fixture thật, không mock toàn bộ
+
+Backend Storage ticket:
+- Cleanup test object sau khi chạy
+- Idempotency: gọi 2 lần không crash
+- Error khi service down: log warning, không crash
+
+Frontend hook ticket:
+- Cleanup khi unmount: mounted ref, AbortController,
+  clear timer
+- Retry giữ lại file trong state
+- Polling: max polls, timeout, stop khi done/error
+
+Frontend UI ticket:
+- Vietnamese copy đúng
+- Loading/error/empty state đủ 3 trạng thái
+- Button disable khi đang xử lý
+- Test mock useUpload, không gọi API thật
+
+DB/Migration ticket:
+- Behavior test thật (không chỉ check metadata)
+- Cascade test: delete parent → child bị xóa
+- Migration reversible: upgrade → downgrade → upgrade
+- Guard test DB: từ chối nếu tên không chứa "test"
 
 ## Snapshot code hiện tại
 
