@@ -3,11 +3,12 @@ import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import CVUpload
-from app.db.session import get_db_session
+from app.db.session import AsyncSessionLocal, get_db_session
 from app.services import storage
 
 
@@ -25,6 +26,13 @@ class UploadResponse(BaseModel):
     status: str
 
 
+class StatusResponse(BaseModel):
+    status: str
+    current_step: int
+    step_label: str
+    error_message: str | None = None
+
+
 def _validate_upload(filename: str, content_type: str | None, file_size: int) -> None:
     suffix = f".{filename.rsplit('.', maxsplit=1)[-1].lower()}" if "." in filename else ""
     if suffix not in ALLOWED_EXTENSIONS or content_type not in ALLOWED_CONTENT_TYPES:
@@ -37,6 +45,20 @@ def _validate_upload(filename: str, content_type: str | None, file_size: int) ->
 
 async def run_pipeline_stub(analysis_id: uuid.UUID) -> None:
     await asyncio.sleep(5)
+
+
+async def update_progress(analysis_id: uuid.UUID, step: int, label: str) -> None:
+    async with AsyncSessionLocal() as session:
+        cv_upload = await session.get(CVUpload, analysis_id)
+        if cv_upload is None:
+            return
+        cv_upload.status = "processing"
+        cv_upload.progress_json = {
+            "current_step": step,
+            "step_label": label,
+            "error_message": None,
+        }
+        await session.commit()
 
 
 @router.post("/upload", response_model=UploadResponse)
@@ -66,3 +88,22 @@ async def upload_cv(
 
     background_tasks.add_task(run_pipeline_stub, analysis_id)
     return UploadResponse(analysis_id=analysis_id, status="processing")
+
+
+@router.get("/{analysis_id}/status", response_model=StatusResponse)
+async def get_status(
+    analysis_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> StatusResponse:
+    result = await session.execute(select(CVUpload).where(CVUpload.id == analysis_id))
+    cv_upload = result.scalar_one_or_none()
+    if cv_upload is None:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    progress = cv_upload.progress_json or {}
+    return StatusResponse(
+        status=cv_upload.status,
+        current_step=int(progress.get("current_step", 4 if cv_upload.status == "done" else 1)),
+        step_label=str(progress.get("step_label", "Hoàn tất phân tích CV." if cv_upload.status == "done" else "")),
+        error_message=progress.get("error_message"),
+    )

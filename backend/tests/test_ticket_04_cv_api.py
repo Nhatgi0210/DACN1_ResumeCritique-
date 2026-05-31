@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -26,6 +26,7 @@ os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
 os.environ.setdefault("JWT_SECRET_KEY", "x" * 32)
 
 from app.db.base import Base  # noqa: E402
+from app.db.models import CVUpload  # noqa: E402
 from app.db.session import get_db_session  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -77,6 +78,50 @@ async def _reset_schema() -> None:
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.drop_all)
             await connection.run_sync(Base.metadata.create_all)
+    finally:
+        await engine.dispose()
+
+
+async def _insert_cv_upload(
+    analysis_id,
+    status: str = "pending",
+    progress_json: dict[str, object] | None = None,
+) -> None:
+    engine = create_async_engine(TEST_DATABASE_URL)
+    sessionmaker = async_sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    try:
+        async with sessionmaker() as session:
+            session.add(
+                CVUpload(
+                    id=analysis_id,
+                    file_name="resume.pdf",
+                    file_url="cv/resume.pdf",
+                    status=status,
+                    progress_json=progress_json,
+                )
+            )
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
+async def _fetch_cv_upload(analysis_id):
+    engine = create_async_engine(TEST_DATABASE_URL)
+    sessionmaker = async_sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    try:
+        async with sessionmaker() as session:
+            result = await session.execute(
+                select(CVUpload).where(CVUpload.id == analysis_id)
+            )
+            return result.scalar_one()
     finally:
         await engine.dispose()
 
@@ -135,3 +180,32 @@ def test_upload_returns_processing_response_under_500ms(
     payload = response.json()
     assert payload["status"] == "processing"
     assert isinstance(payload["analysis_id"], str)
+
+
+def test_status_returns_current_step_and_step_label(
+    client: TestClient,
+) -> None:
+    from uuid import uuid4
+
+    from app.api.routes.cv import update_progress
+
+    analysis_id = uuid4()
+    asyncio.run(_insert_cv_upload(analysis_id))
+
+    asyncio.run(
+        update_progress(
+            analysis_id,
+            2,
+            "Đang tính điểm và trích xuất đặc trưng...",
+        )
+    )
+
+    response = client.get(f"/api/cv/{analysis_id}/status")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "status": "processing",
+        "current_step": 2,
+        "step_label": "Đang tính điểm và trích xuất đặc trưng...",
+        "error_message": None,
+    }
