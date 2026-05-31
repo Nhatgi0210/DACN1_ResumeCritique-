@@ -20,6 +20,7 @@ EXPERIENCE_MONTHS_CAP = 120
 JOB_COUNT_CAP = 10
 PROJECT_COUNT_CAP = 10
 PROJECT_TECH_DIVERSITY_CAP = 30
+INTERNSHIP_MARKERS = ("intern", "internship", "thực tập")
 
 
 def build_feature_vector(cv_json: dict[str, object]) -> np.ndarray:
@@ -48,6 +49,7 @@ def build_feature_vector(cv_json: dict[str, object]) -> np.ndarray:
     total_months = sum(_duration_months(item) for item in experience)
     vector[76] = _normalize(total_months, EXPERIENCE_MONTHS_CAP)
     vector[77] = _normalize(len(experience), JOB_COUNT_CAP)
+    vector[78] = 1.0 if _has_internship(experience) else 0.0
     vector[79] = _project_strength(projects)
 
     return np.clip(vector, 0.0, 1.0)
@@ -125,6 +127,23 @@ def _duration_months(value: object) -> int:
     if isinstance(duration, (int, float)) and duration > 0:
         return int(duration)
     return 0
+
+
+def _has_internship(experience: list[object]) -> bool:
+    for item in experience:
+        if not isinstance(item, dict):
+            continue
+        text_parts = [
+            item.get("title"),
+            item.get("company"),
+            *_string_items(item.get("bullet_points")),
+        ]
+        searchable_text = " ".join(
+            part for part in text_parts if isinstance(part, str)
+        ).casefold()
+        if any(marker in searchable_text for marker in INTERNSHIP_MARKERS):
+            return True
+    return False
 
 
 def _project_strength(projects: list[object]) -> float:

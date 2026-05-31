@@ -54,3 +54,34 @@ def test_build_feature_vector_normalizes_react_aliases_to_same_vector() -> None:
 
     assert reactjs_vector[:75].sum() > 0
     assert np.array_equal(reactjs_vector, build_feature_vector(react_cv))
+
+
+def test_build_feature_vector_handles_missing_skills_section() -> None:
+    cv_without_skills = {
+        "experience": [
+            {
+                "title": "Software Engineering Intern",
+                "company": "Example Co",
+                "duration_months": 6,
+                "tech_stack": ["Python"],
+                "bullet_points": ["Built APIs with Python"],
+            }
+        ],
+        "projects": [
+            {
+                "name": "Portfolio",
+                "description": "Frontend project",
+                "tech_stack": ["React"],
+                "github_url": None,
+                "live_url": None,
+            }
+        ],
+    }
+
+    vector = build_feature_vector(cv_without_skills)
+
+    assert vector.shape == (80,)
+    assert np.all(vector >= 0)
+    assert np.all(vector <= 1)
+    assert vector[:75].sum() > 0
+    assert vector[78] == 1.0
