@@ -308,3 +308,66 @@ def test_upload_stores_file_in_minio(
                 raise
         get_storage_service.cache_clear()
         get_settings.cache_clear()
+
+
+def test_upload_rejects_invalid_file_format(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    storage_called = False
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        nonlocal storage_called
+        storage_called = True
+        return "cv/invalid.txt"
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+
+    response = client.post(
+        "/api/cv/upload",
+        files={"file": ("notes.txt", b"not a resume", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert storage_called is False
+
+
+def test_upload_rejects_file_over_size_limit(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    storage_called = False
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        nonlocal storage_called
+        storage_called = True
+        return "cv/too-large.pdf"
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+    monkeypatch.setattr(cv_route.get_settings(), "MAX_UPLOAD_SIZE_MB", 1)
+
+    response = client.post(
+        "/api/cv/upload",
+        files={
+            "file": (
+                "too-large.pdf",
+                b"x" * (1024 * 1024 + 1),
+                "application/pdf",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert storage_called is False
