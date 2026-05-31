@@ -96,20 +96,26 @@ export function useUpload() {
       formData.append("file", nextFile);
       formData.append("jd_text", nextJdText);
 
-      const response = await fetch(`${API_BASE_URL}/api/cv/upload`, {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) {
-        throw new Error("Khong the upload CV.");
-      }
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/cv/upload`, {
+          method: "POST",
+          body: formData,
+        });
+        if (!response.ok) {
+          throw new Error("Khong the upload CV.");
+        }
 
-      const payload = await response.json();
-      setAnalysisId(payload.analysis_id);
-      schedulePoll(payload.analysis_id);
-      return payload.analysis_id;
+        const payload = await response.json();
+        setAnalysisId(payload.analysis_id);
+        schedulePoll(payload.analysis_id);
+        return payload.analysis_id;
+      } catch (uploadError) {
+        clearPollTimer();
+        setError(uploadError.message || "Khong the upload CV.");
+        return null;
+      }
     },
-    [schedulePoll],
+    [clearPollTimer, schedulePoll],
   );
 
   const retry = useCallback(() => {

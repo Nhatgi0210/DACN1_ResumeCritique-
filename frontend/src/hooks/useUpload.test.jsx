@@ -196,4 +196,101 @@ describe("useUpload", () => {
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
+
+  it("retries by uploading the saved file and jd_text without selecting a new file", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-first", status: "processing" }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "error",
+        current_step: 1,
+        step_label: "Khong the xu ly CV.",
+        error_message: "Pipeline failed.",
+      }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-retry", status: "processing" }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "processing",
+        current_step: 1,
+        step_label: "Dang trich xuat text tu CV...",
+        error_message: null,
+      }),
+    );
+
+    const { result } = renderHook(() => useUpload());
+
+    await act(async () => {
+      await result.current.upload(file, "Backend role");
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(result.current.error).toBe("Pipeline failed.");
+
+    await act(async () => {
+      await result.current.retry();
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.analysisId).toBe("analysis-retry");
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      3,
+      `${API_BASE_URL}/api/cv/upload`,
+      expect.objectContaining({
+        method: "POST",
+        body: expect.any(FormData),
+      }),
+    );
+    const retryBody = globalThis.fetch.mock.calls[2][1].body;
+    expect(retryBody.get("file")).toBe(file);
+    expect(retryBody.get("jd_text")).toBe("Backend role");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      4,
+      `${API_BASE_URL}/api/cv/analysis-retry/status`,
+    );
+  });
+
+  it("returns null and keeps retry available when a retry upload fails", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-first", status: "processing" }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "error",
+        current_step: 1,
+        step_label: "Khong the xu ly CV.",
+        error_message: "Pipeline failed.",
+      }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ detail: "Upload failed" }, { status: 400 }),
+    );
+
+    const { result } = renderHook(() => useUpload());
+
+    await act(async () => {
+      await result.current.upload(file, "Backend role");
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    let retryResult;
+    await act(async () => {
+      retryResult = await result.current.retry();
+    });
+
+    expect(retryResult).toBeNull();
+    expect(result.current.error).toBe("Khong the upload CV.");
+    expect(result.current.analysisId).toBe("analysis-first");
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+  });
 });
