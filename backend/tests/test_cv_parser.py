@@ -1,0 +1,62 @@
+from pathlib import Path
+
+from app.ml.cv_parser import parse_cv_to_json
+
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "cv_parser"
+PDF_CONTENT_TYPE = "application/pdf"
+
+
+def _read_fixture(filename: str) -> bytes:
+    return (FIXTURE_DIR / filename).read_bytes()
+
+
+def _assert_cv_json_shape(cv_json: dict[str, object]) -> None:
+    assert set(cv_json) == {
+        "contact",
+        "summary",
+        "skills",
+        "experience",
+        "projects",
+        "education",
+        "certifications",
+        "raw_text",
+    }
+    assert set(cv_json["contact"]) == {
+        "name",
+        "email",
+        "phone",
+        "github_url",
+        "linkedin_url",
+    }
+    assert set(cv_json["skills"]) == {
+        "languages",
+        "frameworks",
+        "databases",
+        "cloud_devops",
+        "tools",
+        "other",
+    }
+    assert set(cv_json["education"]) == {
+        "degree",
+        "institution",
+        "graduation_year",
+        "gpa",
+    }
+    assert isinstance(cv_json["experience"], list)
+    assert isinstance(cv_json["projects"], list)
+    assert isinstance(cv_json["certifications"], list)
+
+
+def test_parse_pdf_resume_returns_complete_cv_json() -> None:
+    cv_json = parse_cv_to_json(
+        _read_fixture("sourabh_bajaj_resume.pdf"),
+        PDF_CONTENT_TYPE,
+    )
+
+    _assert_cv_json_shape(cv_json)
+    assert cv_json["raw_text"]
+    contact = cv_json["contact"]
+    assert contact["name"] or contact["email"]
+    assert any(cv_json["skills"][category] for category in cv_json["skills"])
+    assert cv_json["education"]["degree"] or cv_json["education"]["institution"]

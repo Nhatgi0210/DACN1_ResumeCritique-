@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from io import BytesIO
+
+import fitz
+
+
+PDF_CONTENT_TYPE = "application/pdf"
+DOCX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
+
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
+URL_RE = re.compile(r"https?://[^\s)>,]+|(?:github|linkedin)\.com/[^\s)>,]+", re.I)
+GPA_RE = re.compile(r"\bGPA[:\s]*(\d(?:\.\d{1,2})?)\b", re.I)
+YEAR_RE = re.compile(r"\b(20\d{2}|19\d{2})\b")
+
+SKILL_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "languages": (
+        "Python",
+        "Java",
+        "JavaScript",
+        "TypeScript",
+        "C++",
+        "C#",
+        "C",
+        "Go",
+        "Ruby",
+        "PHP",
+        "SQL",
+        "MATLAB",
+    ),
+    "frameworks": (
+        "React",
+        "Angular",
+        "Vue",
+        "Node.js",
+        "Express",
+        "Django",
+        "Flask",
+        "FastAPI",
+        "Spring",
+        "Ruby on Rails",
+    ),
+    "databases": (
+        "PostgreSQL",
+        "MySQL",
+        "MongoDB",
+        "Redis",
+        "SQLite",
+        "DynamoDB",
+        "Oracle",
+    ),
+    "cloud_devops": (
+        "AWS",
+        "Azure",
+        "GCP",
+        "Docker",
+        "Kubernetes",
+        "Terraform",
+        "Jenkins",
+        "CI/CD",
+    ),
+    "tools": (
+        "Git",
+        "Linux",
+        "Jira",
+        "VS Code",
+        "Visual Studio",
+        "SolidWorks",
+        "Tableau",
+        "Excel",
+    ),
+}
+
+SECTION_HEADINGS = {
+    "summary": (
+        "summary",
+        "objective",
+        "profile",
+        "about",
+    ),
+    "skills": (
+        "skills",
+        "technical skills",
+        "technologies",
+        "programming skills",
+    ),
+    "experience": (
+        "experience",
+        "work experience",
+        "professional experience",
+        "employment",
+        "relevant experience",
+    ),
+    "projects": (
+        "projects",
+        "project experience",
+        "selected projects",
+    ),
+    "education": (
+        "education",
+        "academic background",
+    ),
+    "certifications": (
+        "certifications",
+        "certificates",
+        "licenses",
+    ),
+}
+
+
+class ParseError(Exception):
+    """Raised when CV bytes cannot be parsed into text or cv_json."""
+
+
+def parse_cv_to_json(file_bytes: bytes, content_type: str) -> dict[str, object]:
+    """Parse PDF/DOCX CV bytes into the PRD Section 5.4 cv_json shape."""
+    if content_type == PDF_CONTENT_TYPE:
+        raw_text = _extract_pdf_text(file_bytes)
+    elif content_type == DOCX_CONTENT_TYPE:
+        raw_text = _extract_docx_text(file_bytes)
+    else:
+        raise ParseError("Định dạng CV không được hỗ trợ")
+
+    normalized_text = _normalize_text(raw_text)
+    if not normalized_text:
+        raise ParseError("Không thể trích xuất text từ CV scan")
+
+    return _build_cv_json(normalized_text)
+
+
+def _extract_pdf_text(file_bytes: bytes) -> str:
+    try:
+        with fitz.open(stream=file_bytes, filetype="pdf") as document:
+            if document.is_encrypted:
+                raise ParseError("Không thể đọc CV vì file được mã hóa hoặc bảo vệ")
+            page_text = [page.get_text("text") for page in document]
+    except ParseError:
+        raise
+    except Exception as exc:
+        raise ParseError("Không thể đọc CV vì file được mã hóa hoặc bảo vệ") from exc
+
+    return "\n".join(page_text)
+
+
+def _extract_docx_text(file_bytes: bytes) -> str:
+    raise ParseError("Định dạng CV không được hỗ trợ")
+
+
+def _build_cv_json(raw_text: str) -> dict[str, object]:
+    lines = _meaningful_lines(raw_text)
+    sections = _split_sections(lines)
+
+    return {
+        "contact": _extract_contact(lines),
+        "summary": _extract_summary(sections),
+        "skills": _extract_skills(raw_text),
+        "experience": _extract_experience(sections, raw_text),
+        "projects": _extract_projects(sections, raw_text),
+        "education": _extract_education(sections, raw_text),
+        "certifications": _extract_certifications(sections),
+        "raw_text": raw_text,
+    }
+
+
+def _extract_contact(lines: list[str]) -> dict[str, str | None]:
+    first_lines = lines[:12]
+    first_block = "\n".join(first_lines)
+    email_match = EMAIL_RE.search(first_block)
+    phone_match = PHONE_RE.search(first_block)
+    urls = [url.rstrip(".,") for url in URL_RE.findall(first_block)]
+
+    name = None
+    for line in first_lines:
+        if EMAIL_RE.search(line) or URL_RE.search(line) or PHONE_RE.search(line):
+            continue
+        if _looks_like_heading(line):
+            continue
+        if len(line.split()) <= 6:
+            name = line
+            break
+
+    return {
+        "name": name,
+        "email": email_match.group(0) if email_match else None,
+        "phone": _clean_phone(phone_match.group(0)) if phone_match else None,
+        "github_url": _first_url_containing(urls, "github.com"),
+        "linkedin_url": _first_url_containing(urls, "linkedin.com"),
+    }
+
+
+def _extract_summary(sections: dict[str, list[str]]) -> str | None:
+    for key in ("summary",):
+        summary_lines = sections.get(key, [])
+        if summary_lines:
+            return _join_limited(summary_lines, max_lines=4)
+    return None
+
+
+def _extract_skills(raw_text: str) -> dict[str, list[str]]:
+    skills: dict[str, list[str]] = {
+        "languages": [],
+        "frameworks": [],
+        "databases": [],
+        "cloud_devops": [],
+        "tools": [],
+        "other": [],
+    }
+    for category, keywords in SKILL_KEYWORDS.items():
+        for keyword in keywords:
+            if _contains_skill(raw_text, keyword):
+                skills[category].append(keyword)
+    return skills
+
+
+def _extract_experience(
+    sections: dict[str, list[str]],
+    raw_text: str,
+) -> list[dict[str, object]]:
+    experience_lines = sections.get("experience", [])
+    if not experience_lines:
+        return []
+
+    title = _first_non_bullet_line(experience_lines)
+    company = _guess_company(experience_lines)
+    bullets = _bullet_lines(experience_lines)
+    return [
+        {
+            "title": title or "Experience",
+            "company": company or "",
+            "duration_months": _estimate_duration_months(raw_text),
+            "tech_stack": _flatten_skills(_extract_skills("\n".join(experience_lines))),
+            "bullet_points": bullets[:8],
+        }
+    ]
+
+
+def _extract_projects(
+    sections: dict[str, list[str]],
+    raw_text: str,
+) -> list[dict[str, object]]:
+    project_lines = sections.get("projects", [])
+    if not project_lines:
+        return []
+
+    urls = [url.rstrip(".,") for url in URL_RE.findall("\n".join(project_lines))]
+    return [
+        {
+            "name": _first_non_bullet_line(project_lines) or "Project",
+            "description": _join_limited(project_lines, max_lines=5) or "",
+            "tech_stack": _flatten_skills(_extract_skills("\n".join(project_lines))),
+            "github_url": _first_url_containing(urls, "github.com"),
+            "live_url": _first_non_matching_url(urls, ("github.com", "linkedin.com")),
+        }
+    ]
+
+
+def _extract_education(
+    sections: dict[str, list[str]],
+    raw_text: str,
+) -> dict[str, str | int | float | None]:
+    education_text = "\n".join(sections.get("education", [])) or raw_text
+    lines = _meaningful_lines(education_text)
+    degree = _first_line_matching(
+        lines,
+        ("Bachelor", "Master", "PhD", "B.S.", "M.S.", "BS ", "MS ", "Degree"),
+    )
+    institution = _first_line_matching(
+        lines,
+        ("University", "College", "Institute", "School"),
+    )
+    years = [int(year) for year in YEAR_RE.findall(education_text)]
+    gpa_match = GPA_RE.search(education_text)
+
+    return {
+        "degree": degree,
+        "institution": institution,
+        "graduation_year": max(years) if years else None,
+        "gpa": float(gpa_match.group(1)) if gpa_match else None,
+    }
+
+
+def _extract_certifications(sections: dict[str, list[str]]) -> list[str]:
+    return [
+        line
+        for line in sections.get("certifications", [])
+        if not _looks_like_heading(line)
+    ]
+
+
+def _split_sections(lines: list[str]) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {}
+    current_section: str | None = None
+
+    for line in lines:
+        section = _heading_section(line)
+        if section is not None:
+            current_section = section
+            sections.setdefault(current_section, [])
+            continue
+        if current_section is not None:
+            sections[current_section].append(line)
+
+    return sections
+
+
+def _heading_section(line: str) -> str | None:
+    normalized = _normalize_heading(line)
+    for section, headings in SECTION_HEADINGS.items():
+        if normalized in headings:
+            return section
+    return None
+
+
+def _normalize_text(text: str) -> str:
+    text = text.replace("\x00", "")
+    lines = [_normalize_line(line) for line in text.splitlines()]
+    return "\n".join(line for line in lines if line).strip()
+
+
+def _normalize_line(line: str) -> str:
+    return re.sub(r"\s+", " ", line).strip()
+
+
+def _meaningful_lines(text: str) -> list[str]:
+    return [_normalize_line(line) for line in text.splitlines() if _normalize_line(line)]
+
+
+def _looks_like_heading(line: str) -> bool:
+    return _heading_section(line) is not None or (
+        len(line.split()) <= 4 and line.upper() == line and any(ch.isalpha() for ch in line)
+    )
+
+
+def _normalize_heading(line: str) -> str:
+    return re.sub(r"[^a-z\s]", "", line.lower()).strip()
+
+
+def _contains_skill(text: str, keyword: str) -> bool:
+    escaped = re.escape(keyword)
+    return re.search(rf"(?<![\w+#.-]){escaped}(?![\w+#.-])", text, re.I) is not None
+
+
+def _flatten_skills(skills: dict[str, list[str]]) -> list[str]:
+    flattened: list[str] = []
+    for values in skills.values():
+        flattened.extend(values)
+    return flattened
+
+
+def _first_url_containing(urls: Iterable[str], needle: str) -> str | None:
+    for url in urls:
+        if needle in url.lower():
+            return _normalize_url(url)
+    return None
+
+
+def _first_non_matching_url(urls: Iterable[str], needles: tuple[str, ...]) -> str | None:
+    for url in urls:
+        lowered = url.lower()
+        if not any(needle in lowered for needle in needles):
+            return _normalize_url(url)
+    return None
+
+
+def _normalize_url(url: str) -> str:
+    if url.startswith("http://") or url.startswith("https://"):
+        return url
+    return f"https://{url}"
+
+
+def _clean_phone(phone: str) -> str:
+    return re.sub(r"\s+", " ", phone).strip()
+
+
+def _join_limited(lines: list[str], max_lines: int) -> str | None:
+    selected = [line for line in lines if not _looks_like_heading(line)][:max_lines]
+    return " ".join(selected) if selected else None
+
+
+def _bullet_lines(lines: list[str]) -> list[str]:
+    bullets = []
+    for line in lines:
+        cleaned = line.lstrip("•-* ").strip()
+        if cleaned and cleaned != line or len(cleaned.split()) > 6:
+            bullets.append(cleaned)
+    return bullets
+
+
+def _first_non_bullet_line(lines: list[str]) -> str | None:
+    for line in lines:
+        cleaned = line.lstrip("•-* ").strip()
+        if cleaned and cleaned == line and not _looks_like_heading(cleaned):
+            return cleaned
+    return None
+
+
+def _guess_company(lines: list[str]) -> str | None:
+    for line in lines:
+        if any(token in line for token in (" LLC", " Inc", " Ltd", " Corp", " University")):
+            return line
+    return None
+
+
+def _first_line_matching(lines: list[str], needles: tuple[str, ...]) -> str | None:
+    for line in lines:
+        if any(needle.lower() in line.lower() for needle in needles):
+            return line
+    return None
+
+
+def _estimate_duration_months(raw_text: str) -> int | None:
+    years = [int(year) for year in YEAR_RE.findall(raw_text)]
+    if len(years) < 2:
+        return None
+    return max(0, (max(years) - min(years)) * 12)
