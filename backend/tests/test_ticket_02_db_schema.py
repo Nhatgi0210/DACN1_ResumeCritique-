@@ -2,7 +2,9 @@ import asyncio
 import os
 import subprocess
 import sys
+import uuid
 
+import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -20,10 +22,18 @@ def _database_name(database_url: str) -> str:
 
 def _assert_test_database(database_url: str) -> None:
     database_name = _database_name(database_url)
-    assert "test" in database_name, (
-        "TICKET-02 migration tests refuse to reset a database whose name "
-        "does not contain 'test'"
-    )
+    if "test" not in database_name:
+        raise RuntimeError(
+            "TICKET-02 migration tests refuse to reset a database whose name "
+            "does not contain 'test'"
+        )
+
+
+def test_assert_test_database_rejects_non_test_database() -> None:
+    with pytest.raises(RuntimeError, match="does not contain 'test'"):
+        _assert_test_database(
+            "postgresql+asyncpg://postgres:postgres@localhost:5432/resume_critique"
+        )
 
 
 def _maintenance_database_url(database_url: str) -> str:
@@ -156,6 +166,105 @@ async def _fetch_schema_state() -> dict[str, object]:
     }
 
 
+async def _delete_cv_upload_parent_after_inserting_children() -> tuple[int, int]:
+    cv_upload_id = str(uuid.uuid4())
+    feedback_id = str(uuid.uuid4())
+    rewrite_id = str(uuid.uuid4())
+    params = {
+        "cv_upload_id": cv_upload_id,
+        "feedback_id": feedback_id,
+        "rewrite_id": rewrite_id,
+    }
+    engine = create_async_engine(TEST_DATABASE_URL)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    """
+                    INSERT INTO cv_uploads (
+                        id, file_name, status, progress_json, cv_json, feature_vector
+                    )
+                    VALUES (
+                        CAST(:cv_upload_id AS uuid),
+                        'cascade.pdf',
+                        'uploaded',
+                        '{}'::jsonb,
+                        '{}'::jsonb,
+                        ARRAY[0.1, 0.2]::double precision[]
+                    )
+                    """
+                ),
+                params,
+            )
+            await connection.execute(
+                text(
+                    """
+                    INSERT INTO feedback_results (
+                        id, cv_upload_id, scores, ml_result, feedback
+                    )
+                    VALUES (
+                        CAST(:feedback_id AS uuid),
+                        CAST(:cv_upload_id AS uuid),
+                        '{}'::jsonb,
+                        '{}'::jsonb,
+                        '{}'::jsonb
+                    )
+                    """
+                ),
+                params,
+            )
+            await connection.execute(
+                text(
+                    """
+                    INSERT INTO rewrites (
+                        id, cv_upload_id, section, original_text, rewritten_text
+                    )
+                    VALUES (
+                        CAST(:rewrite_id AS uuid),
+                        CAST(:cv_upload_id AS uuid),
+                        'summary',
+                        'old summary',
+                        'new summary'
+                    )
+                    """
+                ),
+                params,
+            )
+
+            await connection.execute(
+                text(
+                    """
+                    DELETE FROM cv_uploads
+                    WHERE id = CAST(:cv_upload_id AS uuid)
+                    """
+                ),
+                params,
+            )
+            feedback_count = await connection.scalar(
+                text(
+                    """
+                    SELECT COUNT(*)
+                    FROM feedback_results
+                    WHERE cv_upload_id = CAST(:cv_upload_id AS uuid)
+                    """
+                ),
+                params,
+            )
+            rewrite_count = await connection.scalar(
+                text(
+                    """
+                    SELECT COUNT(*)
+                    FROM rewrites
+                    WHERE cv_upload_id = CAST(:cv_upload_id AS uuid)
+                    """
+                ),
+                params,
+            )
+            return int(feedback_count), int(rewrite_count)
+    finally:
+        await engine.dispose()
+
+
 def _upgrade_empty_database() -> None:
     asyncio.run(_reset_public_schema())
     result = _run_alembic("upgrade", "head")
@@ -253,6 +362,17 @@ def test_ticket_02_tables_columns_indexes_and_foreign_keys_exist() -> None:
     assert foreign_keys[("rewrites", "cv_upload_id")]["delete_rule"] == "CASCADE"
 
 
+def test_cv_upload_delete_cascades_to_feedback_results_and_rewrites() -> None:
+    _upgrade_empty_database()
+
+    feedback_count, rewrite_count = asyncio.run(
+        _delete_cv_upload_parent_after_inserting_children()
+    )
+
+    assert feedback_count == 0
+    assert rewrite_count == 0
+
+
 def test_sqlalchemy_model_metadata_matches_ticket_02_tables() -> None:
     from app.db.base import Base
 
@@ -274,6 +394,11 @@ def test_sqlalchemy_model_metadata_matches_ticket_02_tables() -> None:
     feedback_results = Base.metadata.tables["feedback_results"]
     assert feedback_results.c.token_count.nullable is True
     assert any(index.name == "idx_feedback_cv_id" for index in feedback_results.indexes)
+
+    for table in Base.metadata.tables.values():
+        for column in table.columns:
+            if column.name in {"created_at", "updated_at", "expires_at", "analyzed_at"}:
+                assert column.type.timezone is True
 
 
 def test_alembic_downgrade_minus_one_removes_ticket_02_schema() -> None:
