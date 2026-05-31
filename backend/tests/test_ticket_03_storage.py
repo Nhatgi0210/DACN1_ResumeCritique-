@@ -4,6 +4,7 @@ import os
 import httpx
 import pytest
 from minio import Minio
+from minio.error import S3Error
 
 
 TEST_MINIO_ENDPOINT = os.getenv("TICKET03_TEST_MINIO_ENDPOINT", "localhost:9000")
@@ -72,3 +73,17 @@ def test_get_file_url_returns_downloadable_presigned_url() -> None:
     response = httpx.get(file_url)
     assert response.status_code == 200
     assert response.content == file_bytes
+
+
+def test_delete_file_removes_object_from_minio(minio_client: Minio) -> None:
+    from app.services.storage import delete_file, upload_file
+
+    object_name = asyncio.run(
+        upload_file(b"delete me", "delete-me.pdf", "application/pdf")
+    )
+
+    asyncio.run(delete_file(object_name))
+
+    with pytest.raises(S3Error) as exc_info:
+        minio_client.stat_object(TEST_MINIO_BUCKET, object_name)
+    assert exc_info.value.code == "NoSuchKey"

@@ -60,6 +60,13 @@ class StorageService:
             expires=timedelta(hours=1),
         )
 
+    async def delete_file(self, object_name: str) -> None:
+        await asyncio.to_thread(
+            self.client.remove_object,
+            self.bucket_name,
+            object_name,
+        )
+
 
 @lru_cache(maxsize=1)
 def get_storage_service() -> StorageService:
@@ -83,3 +90,7 @@ async def upload_file(file_bytes: bytes, filename: str, content_type: str) -> st
 
 async def get_file_url(object_name: str) -> str:
     return await get_storage_service().get_file_url(object_name)
+
+
+async def delete_file(object_name: str) -> None:
+    await get_storage_service().delete_file(object_name)
