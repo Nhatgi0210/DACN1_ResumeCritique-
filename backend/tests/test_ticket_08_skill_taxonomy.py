@@ -41,3 +41,13 @@ def test_skill_taxonomy_is_singleton_and_normalizes_react_alias() -> None:
 
     assert first is second
     assert normalize_skill("ReactJS") == ("React", "frameworks")
+
+
+def test_normalize_skill_fuzzy_matches_typos_and_keeps_unknown_in_other() -> None:
+    from app.ml.skill_taxonomy import get_skill_taxonomy
+    from app.ml.skill_taxonomy import normalize_skill
+
+    get_skill_taxonomy.cache_clear()
+
+    assert normalize_skill("PostgresSQL") == ("PostgreSQL", "databases")
+    assert normalize_skill("unknown_lib_xyz") == ("unknown_lib_xyz", "other")

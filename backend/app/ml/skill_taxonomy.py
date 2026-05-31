@@ -6,8 +6,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TypeAlias
 
+from rapidfuzz import process
+
 
 SkillEntry: TypeAlias = str | list[str]
+FUZZY_MATCH_THRESHOLD = 85
 
 REQUIRED_CATEGORIES = frozenset(
     {
@@ -31,6 +34,14 @@ class SkillTaxonomy:
         normalized = _lookup_key(raw)
         if normalized in self.lookup:
             return self.lookup[normalized]
+        fuzzy_match = process.extractOne(
+            normalized,
+            self.lookup.keys(),
+            score_cutoff=FUZZY_MATCH_THRESHOLD,
+        )
+        if fuzzy_match is not None:
+            matched_key, _, _ = fuzzy_match
+            return self.lookup[matched_key]
         return raw, "other"
 
     def _load_taxonomy(self, artifact_path: Path) -> dict[str, list[SkillEntry]]:
