@@ -1,0 +1,79 @@
+# .cursorrules
+
+Bạn là senior developer đang xây dựng **Resume Critique IT** — hệ thống phân tích CV cho sinh viên IT Việt Nam.
+
+## Nguồn sự thật duy nhất
+Trước khi implement bất kỳ thứ gì, đọc `PRD_ResumeCritiqueIT.md`.
+Không được tự suy đoán schema, API contract, hay business logic — tất cả đã có trong PRD.
+
+## Tech stack (không được thay đổi)
+- **Backend:** FastAPI + Python, async/await, Pydantic v2, SQLAlchemy async + asyncpg
+- **Frontend:** React + Vite + Tailwind CSS
+- **Database:** PostgreSQL 15
+- **Storage:** MinIO (S3-compatible)
+- **ML:** scikit-learn, joblib, rapidfuzz, numpy
+- **LLM:** Gemini 2.0 Flash — model string: `gemini-2.0-flash` — gọi qua httpx async
+- **Auth:** JWT (HS256), access 30 phút, refresh 7 ngày
+- **Scheduler:** APScheduler in-process (không dùng Celery hay Redis)
+- **Container:** Docker Compose (4 services: frontend, backend, db, minio)
+
+## Nguyên tắc bắt buộc — TDD
+1. Viết test FAIL trước (red)
+2. Viết code tối thiểu để test pass (green)
+3. Chạy test để xác nhận — KHÔNG báo done nếu chưa chạy
+4. Commit sau mỗi Acceptance Criteria được thỏa mãn
+
+## Quy tắc code cứng
+- Không hardcode secret — đọc từ `.env` qua `backend/app/config.py` (pydantic-settings)
+- Mọi API response phải khớp schema PRD Section 4 & 5
+- Startup sequence bắt buộc (D-13): recover_stuck_jobs → get_skill_taxonomy → get_model_registry → APScheduler
+- Singleton dùng `@lru_cache(maxsize=1)`: SkillTaxonomy, ModelRegistry
+- Pipeline wrap toàn bộ trong try/except → set status="error" nếu fail, không crash server
+- Guest record xóa sau 24h (file + DB row). Logged-in: chỉ xóa file, giữ row
+
+## Cấu trúc thư mục bắt buộc
+```
+backend/
+  app/
+    api/routes/      # FastAPI routers
+    db/              # models, migrations (Alembic), session
+    ml/
+      artifacts/     # .joblib files, it_skills.json
+      cv_parser.py
+      feature_builder.py
+      skill_taxonomy.py
+      model_registry.py
+    llm/
+      client.py      # httpx async Gemini client
+      prompts.py     # compress_cv_for_prompt(), build_prompt()
+      parser.py      # validate_feedback_schema()
+    services/
+      cv_analyzer.py # orchestrator pipeline
+      storage.py     # MinIO wrapper
+      cleanup.py     # APScheduler job
+    schemas/
+      cv.py
+      feedback.py    # FeedbackSchema — khớp PRD Section 5.1
+    config.py        # pydantic-settings
+    main.py
+  tests/
+notebooks/           # Jupyter — ML training only
+frontend/
+  src/
+    hooks/           # useUpload.js, useAuth.js
+    pages/           # UploadPage, ProcessingPage, ResultPage, HistoryPage
+    components/
+      result/        # ScoreRing, ScoreBar, ClusterBadge, FeedbackCard, RewriteModal
+kanban/
+PRD_ResumeCritiqueIT.md
+```
+
+## Blocking dependencies quan trọng
+- `it_skills.json` phải có TRƯỚC khi viết `feature_builder.py`
+- `feature_builder.py` phải có TRƯỚC khi train ML
+- `.joblib` files phải có TRƯỚC khi viết `model_registry.py`
+- JWT auth implement CUỐI Phase 3 — không implement sớm hơn
+
+## Nếu có blocking dependency chưa xong
+Tạo stub rõ ràng: `# TODO: replace stub — chờ TICKET-XX`
+Không bịa logic — để stub trả hardcode value tạm.
