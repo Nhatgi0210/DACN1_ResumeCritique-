@@ -87,3 +87,28 @@ def test_delete_file_removes_object_from_minio(minio_client: Minio) -> None:
     with pytest.raises(S3Error) as exc_info:
         minio_client.stat_object(TEST_MINIO_BUCKET, object_name)
     assert exc_info.value.code == "NoSuchKey"
+
+
+def test_ensure_bucket_exists_is_idempotent(minio_client: Minio) -> None:
+    from app.services.storage import ensure_bucket_exists
+
+    asyncio.run(ensure_bucket_exists())
+    asyncio.run(ensure_bucket_exists())
+
+    assert minio_client.bucket_exists(TEST_MINIO_BUCKET)
+
+
+def test_startup_invokes_storage_bucket_setup(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main as main
+
+    called = False
+
+    async def fake_ensure_bucket_exists() -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(main, "ensure_bucket_exists", fake_ensure_bucket_exists)
+
+    asyncio.run(main.startup())
+
+    assert called is True
