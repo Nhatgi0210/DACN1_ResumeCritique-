@@ -6,6 +6,8 @@ from collections.abc import AsyncIterator, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from minio import Minio
+from minio.error import S3Error
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -209,3 +211,100 @@ def test_status_returns_current_step_and_step_label(
         "step_label": "Đang tính điểm và trích xuất đặc trưng...",
         "error_message": None,
     }
+
+
+def test_upload_sends_file_to_storage_and_persists_object_name(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    calls: list[dict[str, object]] = []
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        calls.append(
+            {
+                "file_bytes": file_bytes,
+                "filename": filename,
+                "content_type": content_type,
+            }
+        )
+        return "cv/test_resume.pdf"
+
+    async def fake_run_pipeline_stub(analysis_id) -> None:  # noqa: ANN001
+        return None
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+
+    response = client.post(
+        "/api/cv/upload",
+        files={"file": ("resume.pdf", b"%PDF-1.4 storage check", "application/pdf")},
+    )
+
+    assert response.status_code == 200, response.text
+    assert calls == [
+        {
+            "file_bytes": b"%PDF-1.4 storage check",
+            "filename": "resume.pdf",
+            "content_type": "application/pdf",
+        }
+    ]
+    cv_upload = asyncio.run(_fetch_cv_upload(response.json()["analysis_id"]))
+    assert cv_upload.file_url == "cv/test_resume.pdf"
+    assert cv_upload.file_name == "resume.pdf"
+
+
+def test_upload_stores_file_in_minio(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+    from app.config import get_settings
+    from app.services.storage import get_storage_service
+
+    async def fake_run_pipeline_stub(analysis_id) -> None:  # noqa: ANN001
+        return None
+
+    get_settings.cache_clear()
+    get_storage_service.cache_clear()
+    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+
+    response = client.post(
+        "/api/cv/upload",
+        files={
+            "file": (
+                "minio-check.pdf",
+                b"%PDF-1.4 file should be in minio",
+                "application/pdf",
+            )
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    cv_upload = asyncio.run(_fetch_cv_upload(response.json()["analysis_id"]))
+    assert cv_upload.file_url is not None
+
+    settings = get_settings()
+    minio_client = Minio(
+        settings.MINIO_ENDPOINT,
+        access_key=settings.MINIO_ACCESS_KEY,
+        secret_key=settings.MINIO_SECRET_KEY,
+        secure=settings.MINIO_USE_SSL,
+    )
+    try:
+        stat = minio_client.stat_object(settings.MINIO_BUCKET_NAME, cv_upload.file_url)
+        assert stat.object_name == cv_upload.file_url
+        assert stat.size == len(b"%PDF-1.4 file should be in minio")
+    finally:
+        try:
+            minio_client.remove_object(settings.MINIO_BUCKET_NAME, cv_upload.file_url)
+        except S3Error as exc:
+            if exc.code != "NoSuchKey":
+                raise
+        get_storage_service.cache_clear()
+        get_settings.cache_clear()
