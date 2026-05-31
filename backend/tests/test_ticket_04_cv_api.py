@@ -11,6 +11,7 @@ from minio.error import S3Error
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 
 TEST_DATABASE_URL = os.getenv(
@@ -66,6 +67,7 @@ async def _ensure_test_database_exists() -> None:
     engine = create_async_engine(
         _maintenance_database_url(TEST_DATABASE_URL),
         isolation_level="AUTOCOMMIT",
+        poolclass=NullPool,
     )
     try:
         async with engine.begin() as connection:
@@ -81,7 +83,7 @@ async def _ensure_test_database_exists() -> None:
 
 async def _reset_schema() -> None:
     await _ensure_test_database_exists()
-    engine = create_async_engine(TEST_DATABASE_URL)
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.drop_all)
@@ -95,7 +97,7 @@ async def _insert_cv_upload(
     status: str = "pending",
     progress_json: dict[str, object] | None = None,
 ) -> None:
-    engine = create_async_engine(TEST_DATABASE_URL)
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     sessionmaker = async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
@@ -118,7 +120,7 @@ async def _insert_cv_upload(
 
 
 async def _fetch_cv_upload(analysis_id):
-    engine = create_async_engine(TEST_DATABASE_URL)
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     sessionmaker = async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
@@ -135,14 +137,17 @@ async def _fetch_cv_upload(analysis_id):
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    from app.api.routes import cv as cv_route
+
     run_async(_reset_schema())
-    engine = create_async_engine(TEST_DATABASE_URL)
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     sessionmaker = async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
         expire_on_commit=False,
     )
+    monkeypatch.setattr(cv_route, "AsyncSessionLocal", sessionmaker)
 
     async def override_db_session() -> AsyncIterator[AsyncSession]:
         async with sessionmaker() as session:
