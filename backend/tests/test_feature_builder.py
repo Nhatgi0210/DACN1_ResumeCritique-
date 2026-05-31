@@ -45,3 +45,12 @@ def test_build_feature_vector_normalizes_all_values_to_unit_range() -> None:
     assert vector[76] == 1.0
     assert vector[77] == 1.0
     assert vector[79] == 1.0
+
+
+def test_build_feature_vector_normalizes_react_aliases_to_same_vector() -> None:
+    reactjs_cv = {"skills": {"frameworks": ["ReactJS"]}}
+    react_cv = {"skills": {"frameworks": ["React"]}}
+    reactjs_vector = build_feature_vector(reactjs_cv)
+
+    assert reactjs_vector[:75].sum() > 0
+    assert np.array_equal(reactjs_vector, build_feature_vector(react_cv))
