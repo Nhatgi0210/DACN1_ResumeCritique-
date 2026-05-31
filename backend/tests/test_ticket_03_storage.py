@@ -1,6 +1,7 @@
 import asyncio
 import os
 
+import httpx
 import pytest
 from minio import Minio
 
@@ -55,3 +56,19 @@ def test_upload_file_stores_object_in_minio(minio_client: Minio) -> None:
     stat = minio_client.stat_object(TEST_MINIO_BUCKET, object_name)
     assert stat.object_name == object_name
     assert stat.size == len(b"ticket-03 resume bytes")
+
+
+def test_get_file_url_returns_downloadable_presigned_url() -> None:
+    from app.services.storage import get_file_url, upload_file
+
+    file_bytes = b"downloadable resume bytes"
+    object_name = asyncio.run(
+        upload_file(file_bytes, "download-me.pdf", "application/pdf")
+    )
+
+    file_url = asyncio.run(get_file_url(object_name))
+
+    assert "X-Amz-Expires=3600" in file_url
+    response = httpx.get(file_url)
+    assert response.status_code == 200
+    assert response.content == file_bytes

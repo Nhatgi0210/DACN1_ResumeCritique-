@@ -3,6 +3,7 @@ import io
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import lru_cache
 
 from minio import Minio
@@ -51,6 +52,14 @@ class StorageService:
         )
         return object_name
 
+    async def get_file_url(self, object_name: str) -> str:
+        return await asyncio.to_thread(
+            self.client.presigned_get_object,
+            self.bucket_name,
+            object_name,
+            expires=timedelta(hours=1),
+        )
+
 
 @lru_cache(maxsize=1)
 def get_storage_service() -> StorageService:
@@ -70,3 +79,7 @@ async def ensure_bucket_exists() -> None:
 
 async def upload_file(file_bytes: bytes, filename: str, content_type: str) -> str:
     return await get_storage_service().upload_file(file_bytes, filename, content_type)
+
+
+async def get_file_url(object_name: str) -> str:
+    return await get_storage_service().get_file_url(object_name)
