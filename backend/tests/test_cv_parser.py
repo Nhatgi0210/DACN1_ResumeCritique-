@@ -5,6 +5,9 @@ from app.ml.cv_parser import parse_cv_to_json
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "cv_parser"
 PDF_CONTENT_TYPE = "application/pdf"
+DOCX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
 
 
 def _read_fixture(filename: str) -> bytes:
@@ -60,3 +63,18 @@ def test_parse_pdf_resume_returns_complete_cv_json() -> None:
     assert contact["name"] or contact["email"]
     assert any(cv_json["skills"][category] for category in cv_json["skills"])
     assert cv_json["education"]["degree"] or cv_json["education"]["institution"]
+
+
+def test_parse_docx_resume_returns_complete_cv_json() -> None:
+    cv_json = parse_cv_to_json(
+        _read_fixture("sebvc_Resume.docx"),
+        DOCX_CONTENT_TYPE,
+    )
+
+    _assert_cv_json_shape(cv_json)
+    assert cv_json["raw_text"]
+    contact = cv_json["contact"]
+    assert contact["email"] == "sebastian.villacuellar@gmail.com"
+    assert contact["name"] == "Sebastian Villa Cuellar"
+    assert "Texas A&M University" in cv_json["education"]["institution"]
+    assert cv_json["experience"]

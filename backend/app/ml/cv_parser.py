@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from io import BytesIO
 
 import fitz
+from docx import Document
 
 
 PDF_CONTENT_TYPE = "application/pdf"
@@ -148,7 +149,34 @@ def _extract_pdf_text(file_bytes: bytes) -> str:
 
 
 def _extract_docx_text(file_bytes: bytes) -> str:
-    raise ParseError("Định dạng CV không được hỗ trợ")
+    try:
+        document = Document(BytesIO(file_bytes))
+    except Exception as exc:
+        raise ParseError("Không thể đọc CV vì file được mã hóa hoặc bảo vệ") from exc
+
+    lines: list[str] = []
+    for paragraph in document.paragraphs:
+        if paragraph.text.strip():
+            lines.append(paragraph.text)
+    for table in document.tables:
+        for row in table.rows:
+            seen_cells: set[int] = set()
+            unique_cells = []
+            for cell in row.cells:
+                cell_id = id(cell._tc)
+                if cell_id in seen_cells:
+                    continue
+                seen_cells.add(cell_id)
+                unique_cells.append(cell)
+            cell_text = " ".join(
+                cell.text.strip()
+                for cell in unique_cells
+                if cell.text.strip()
+            )
+            if cell_text:
+                lines.append(cell_text)
+
+    return "\n".join(lines)
 
 
 def _build_cv_json(raw_text: str) -> dict[str, object]:
@@ -269,9 +297,8 @@ def _extract_education(
         lines,
         ("Bachelor", "Master", "PhD", "B.S.", "M.S.", "BS ", "MS ", "Degree"),
     )
-    institution = _first_line_matching(
+    institution = _institution_from_lines(
         lines,
-        ("University", "College", "Institute", "School"),
     )
     years = [int(year) for year in YEAR_RE.findall(education_text)]
     gpa_match = GPA_RE.search(education_text)
@@ -297,10 +324,12 @@ def _split_sections(lines: list[str]) -> dict[str, list[str]]:
     current_section: str | None = None
 
     for line in lines:
-        section = _heading_section(line)
+        section, remainder = _heading_and_remainder(line)
         if section is not None:
             current_section = section
             sections.setdefault(current_section, [])
+            if remainder:
+                sections[current_section].append(remainder)
             continue
         if current_section is not None:
             sections[current_section].append(line)
@@ -309,11 +338,26 @@ def _split_sections(lines: list[str]) -> dict[str, list[str]]:
 
 
 def _heading_section(line: str) -> str | None:
+    section, remainder = _heading_and_remainder(line)
+    if section is not None and not remainder:
+        return section
+    return None
+
+
+def _heading_and_remainder(line: str) -> tuple[str | None, str | None]:
     normalized = _normalize_heading(line)
     for section, headings in SECTION_HEADINGS.items():
-        if normalized in headings:
-            return section
-    return None
+        for heading in sorted(headings, key=len, reverse=True):
+            if normalized == heading:
+                return section, None
+            pattern = re.compile(
+                rf"^\s*{re.escape(heading).replace(r'\ ', r'\s+')}[\s:,-]+(.+)$",
+                re.I,
+            )
+            match = pattern.match(line)
+            if match:
+                return section, match.group(1).strip()
+    return None, None
 
 
 def _normalize_text(text: str) -> str:
@@ -410,6 +454,32 @@ def _first_line_matching(lines: list[str], needles: tuple[str, ...]) -> str | No
     for line in lines:
         if any(needle.lower() in line.lower() for needle in needles):
             return line
+    return None
+
+
+def _institution_from_lines(lines: list[str]) -> str | None:
+    institution_markers = ("University", "College", "Institute", "School")
+    for line in lines:
+        marker_positions = [
+            line.lower().find(marker.lower())
+            for marker in institution_markers
+            if marker.lower() in line.lower()
+        ]
+        if not marker_positions:
+            continue
+        marker_position = min(marker_positions)
+        words_before_marker = line[:marker_position].strip().split()
+        if len(words_before_marker) > 5:
+            degree_split = re.search(
+                r"\b(?:Bachelor|Master|PhD|B\.S\.|M\.S\.|BS|MS)\b",
+                line,
+                re.I,
+            )
+            if degree_split:
+                candidate = line[: degree_split.start()].strip(" ,-")
+                if candidate:
+                    return candidate
+        return line
     return None
 
 
