@@ -106,15 +106,72 @@ function UploadPage({ uploadState }) {
   );
 }
 
-function ProcessingPage() {
+const PROCESSING_STEPS = ["Parse", "Score", "Cluster", "Feedback"];
+
+function getProgressPercent(currentStep) {
+  const safeStep = Math.min(Math.max(Number(currentStep) || 0, 0), 4);
+  return safeStep * 25;
+}
+
+function ProcessingPage({ uploadState }) {
   const { analysisId } = useParams();
+  const progressPercent = getProgressPercent(uploadState.currentStep);
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-950">
       <section className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center px-6 py-10">
-        <h1 className="text-3xl font-bold tracking-tight">
+        <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">
+          Resume Critique IT
+        </p>
+        <h1 className="mt-3 text-3xl font-bold tracking-tight">
           Processing {analysisId}
         </h1>
+        <p className="mt-4 text-base text-slate-700">{uploadState.status}</p>
+
+        <div className="mt-8">
+          <div className="mb-3 flex items-center justify-between text-sm font-semibold text-slate-700">
+            <span>Progress</span>
+            <span>{progressPercent}%</span>
+          </div>
+          <div
+            aria-label="Processing progress"
+            aria-valuemax={100}
+            aria-valuemin={0}
+            aria-valuenow={progressPercent}
+            className="h-3 overflow-hidden rounded-full bg-slate-200"
+            role="progressbar"
+          >
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-500 ease-out"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+          <ol className="mt-5 grid grid-cols-4 gap-3">
+            {PROCESSING_STEPS.map((step, index) => {
+              const stepNumber = index + 1;
+              const isComplete = uploadState.currentStep >= stepNumber;
+              return (
+                <li
+                  className="flex min-h-20 flex-col items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-center text-sm"
+                  key={step}
+                >
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                      isComplete
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {stepNumber}
+                  </span>
+                  <span className="mt-2 font-medium text-slate-800">
+                    {step}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       </section>
     </main>
   );
@@ -126,7 +183,10 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<UploadPage uploadState={uploadState} />} />
-      <Route path="/processing/:analysisId" element={<ProcessingPage />} />
+      <Route
+        path="/processing/:analysisId"
+        element={<ProcessingPage uploadState={uploadState} />}
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

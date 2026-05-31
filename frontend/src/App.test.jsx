@@ -51,4 +51,27 @@ describe("TICKET-06 upload flow", () => {
     });
     expect(screen.getByText(/processing analysis-1/i)).toBeInTheDocument();
   });
+
+  it("renders a four-step processing progress bar from currentStep and server label", () => {
+    useUpload.mockReturnValue({
+      upload: vi.fn(),
+      status: "Dang phan cum va phan loai CV...",
+      currentStep: 3,
+      analysisId: "analysis-2",
+      result: null,
+      error: null,
+      retry: vi.fn(),
+    });
+    window.history.pushState({}, "", "/processing/analysis-2");
+
+    render(<App />);
+
+    expect(screen.getByText("Dang phan cum va phan loai CV...")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "75");
+    expect(screen.getByText("75%")).toBeInTheDocument();
+    expect(screen.getByText("Parse")).toBeInTheDocument();
+    expect(screen.getByText("Score")).toBeInTheDocument();
+    expect(screen.getByText("Cluster")).toBeInTheDocument();
+    expect(screen.getByText("Feedback")).toBeInTheDocument();
+  });
 });
