@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import asyncio
 from pathlib import Path
+
+import pytest
 
 
 EXPECTED_CATEGORIES = {
@@ -51,3 +54,32 @@ def test_normalize_skill_fuzzy_matches_typos_and_keeps_unknown_in_other() -> Non
 
     assert normalize_skill("PostgresSQL") == ("PostgreSQL", "databases")
     assert normalize_skill("unknown_lib_xyz") == ("unknown_lib_xyz", "other")
+
+
+def test_missing_skill_taxonomy_artifact_raises_clear_runtime_error(
+    tmp_path: Path,
+) -> None:
+    from app.ml.skill_taxonomy import SkillTaxonomy
+
+    missing_path = tmp_path / "missing_it_skills.json"
+
+    with pytest.raises(RuntimeError, match="Skill taxonomy artifact not found"):
+        SkillTaxonomy(missing_path)
+
+
+def test_startup_validates_skill_taxonomy_and_propagates_fail_fast_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.main as main
+
+    async def fake_ensure_bucket_exists() -> None:
+        return None
+
+    def fake_get_skill_taxonomy() -> None:
+        raise RuntimeError("Skill taxonomy artifact not found: test-path")
+
+    monkeypatch.setattr(main, "ensure_bucket_exists", fake_ensure_bucket_exists)
+    monkeypatch.setattr(main, "get_skill_taxonomy", fake_get_skill_taxonomy)
+
+    with pytest.raises(RuntimeError, match="Skill taxonomy artifact not found"):
+        asyncio.run(main.startup())
