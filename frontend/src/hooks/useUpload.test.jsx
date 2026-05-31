@@ -124,4 +124,76 @@ describe("useUpload", () => {
       status: "done",
     });
   });
+
+  it("sets an error after 20 processing polls and stops polling", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-timeout", status: "processing" }),
+    );
+    for (let pollIndex = 0; pollIndex < 20; pollIndex += 1) {
+      globalThis.fetch.mockResolvedValueOnce(
+        await jsonResponse({
+          status: "processing",
+          current_step: 1,
+          step_label: "Dang xu ly CV...",
+          error_message: null,
+        }),
+      );
+    }
+
+    const { result } = renderHook(() => useUpload());
+
+    await act(async () => {
+      await result.current.upload(file);
+    });
+
+    for (let pollIndex = 0; pollIndex < 20; pollIndex += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+    }
+
+    expect(result.current.error).toBe(
+      "Qua thoi gian xu ly CV. Vui long thu lai.",
+    );
+    expect(result.current.result).toBeNull();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(21);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(21);
+  });
+
+  it("uses the server error_message when status polling returns error", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({ analysis_id: "analysis-error", status: "processing" }),
+    );
+    globalThis.fetch.mockResolvedValueOnce(
+      await jsonResponse({
+        status: "error",
+        current_step: 1,
+        step_label: "Khong the xu ly CV.",
+        error_message: "File scan khong co text.",
+      }),
+    );
+
+    const { result } = renderHook(() => useUpload());
+
+    await act(async () => {
+      await result.current.upload(file);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(result.current.status).toBe("Khong the xu ly CV.");
+    expect(result.current.error).toBe("File scan khong co text.");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
 });

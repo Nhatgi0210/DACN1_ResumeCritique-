@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 const POLL_INTERVAL_MS = 3000;
+const MAX_POLLS = 20;
 const FALLBACK_RESULT_STATUSES = new Set([404, 501]);
+const TIMEOUT_ERROR = "Qua thoi gian xu ly CV. Vui long thu lai.";
 
 export function useUpload() {
   const [status, setStatus] = useState("idle");
@@ -36,7 +38,10 @@ export function useUpload() {
     (nextAnalysisId, pollAttempt = 0) => {
       clearPollTimer();
       pollTimerRef.current = setTimeout(() => {
-        void pollStatus(nextAnalysisId, pollAttempt);
+        void pollStatus(nextAnalysisId, pollAttempt).catch((pollError) => {
+          clearPollTimer();
+          setError(pollError.message);
+        });
       }, POLL_INTERVAL_MS);
     },
     [clearPollTimer],
@@ -58,6 +63,18 @@ export function useUpload() {
       if (payload.status === "done") {
         clearPollTimer();
         setResult(await fetchResult(nextAnalysisId));
+        return;
+      }
+
+      if (payload.status === "error") {
+        clearPollTimer();
+        setError(payload.error_message || "Khong the xu ly CV.");
+        return;
+      }
+
+      if (pollAttempt + 1 >= MAX_POLLS) {
+        clearPollTimer();
+        setError(TIMEOUT_ERROR);
         return;
       }
 
