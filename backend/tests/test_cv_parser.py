@@ -92,3 +92,67 @@ def test_parse_scan_pdf_raises_parse_error() -> None:
 
     with pytest.raises(ParseError, match="Không thể trích xuất text từ CV scan"):
         parse_cv_to_json(scan_pdf_bytes, PDF_CONTENT_TYPE)
+
+
+def test_parse_multi_column_pdf_resume_extracts_projects_and_skills() -> None:
+    cv_json = parse_cv_to_json(
+        _read_fixture("sebvc_Resume.pdf"),
+        PDF_CONTENT_TYPE,
+    )
+
+    _assert_cv_json_shape(cv_json)
+    assert cv_json["raw_text"]
+    assert cv_json["projects"]
+    assert "C++" in cv_json["skills"]["languages"]
+    assert "Git" in cv_json["skills"]["tools"]
+
+
+def test_resume_without_skills_section_keeps_valid_empty_skill_buckets() -> None:
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text(
+        (72, 72),
+        "\n".join(
+            [
+                "Ada Lovelace",
+                "ada@example.com",
+                "Education",
+                "Example University",
+                "Bachelor of Science in Computer Science",
+                "Experience",
+                "Software Intern",
+                "Built internal reporting workflows for operations.",
+            ]
+        ),
+    )
+    pdf_bytes = document.tobytes()
+    document.close()
+
+    cv_json = parse_cv_to_json(pdf_bytes, PDF_CONTENT_TYPE)
+
+    _assert_cv_json_shape(cv_json)
+    assert cv_json["contact"]["email"] == "ada@example.com"
+    assert cv_json["skills"] == {
+        "languages": [],
+        "frameworks": [],
+        "databases": [],
+        "cloud_devops": [],
+        "tools": [],
+        "other": [],
+    }
+
+
+def test_encrypted_pdf_raises_clear_parse_error() -> None:
+    source = fitz.open(
+        stream=_read_fixture("sourabh_bajaj_resume.pdf"),
+        filetype="pdf",
+    )
+    encrypted_bytes = source.tobytes(
+        encryption=fitz.PDF_ENCRYPT_AES_256,
+        owner_pw="owner-secret",
+        user_pw="user-secret",
+    )
+    source.close()
+
+    with pytest.raises(ParseError, match="mã hóa|bảo vệ"):
+        parse_cv_to_json(encrypted_bytes, PDF_CONTENT_TYPE)

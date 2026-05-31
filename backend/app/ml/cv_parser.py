@@ -95,12 +95,12 @@ SECTION_HEADINGS = {
         "work experience",
         "professional experience",
         "employment",
-        "relevant experience",
     ),
     "projects": (
         "projects",
         "project experience",
         "selected projects",
+        "relevant experience",
     ),
     "education": (
         "education",
@@ -291,17 +291,24 @@ def _extract_education(
     sections: dict[str, list[str]],
     raw_text: str,
 ) -> dict[str, str | int | float | None]:
-    education_text = "\n".join(sections.get("education", [])) or raw_text
+    education_text = "\n".join(sections.get("education", []))
     lines = _meaningful_lines(education_text)
+    raw_lines = _meaningful_lines(raw_text)
     degree = _first_line_matching(
         lines,
+        ("Bachelor", "Master", "PhD", "B.S.", "M.S.", "BS ", "MS ", "Degree"),
+    ) or _first_line_matching(
+        raw_lines,
         ("Bachelor", "Master", "PhD", "B.S.", "M.S.", "BS ", "MS ", "Degree"),
     )
     institution = _institution_from_lines(
         lines,
+    ) or _institution_from_lines(
+        raw_lines,
     )
-    years = [int(year) for year in YEAR_RE.findall(education_text)]
-    gpa_match = GPA_RE.search(education_text)
+    education_context = f"{education_text}\n{raw_text}"
+    years = [int(year) for year in YEAR_RE.findall(education_context)]
+    gpa_match = GPA_RE.search(education_context)
 
     return {
         "degree": degree,
@@ -371,7 +378,19 @@ def _normalize_line(line: str) -> str:
 
 
 def _meaningful_lines(text: str) -> list[str]:
-    return [_normalize_line(line) for line in text.splitlines() if _normalize_line(line)]
+    lines = [_normalize_line(line) for line in text.splitlines() if _normalize_line(line)]
+    merged: list[str] = []
+    index = 0
+    while index < len(lines):
+        if index + 1 < len(lines):
+            joined = f"{lines[index]} {lines[index + 1]}"
+            if _heading_and_remainder(joined)[0] is not None:
+                merged.append(joined)
+                index += 2
+                continue
+        merged.append(lines[index])
+        index += 1
+    return merged
 
 
 def _looks_like_heading(line: str) -> bool:
