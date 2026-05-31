@@ -15,6 +15,16 @@ function jsonResponse(payload, init = {}) {
   );
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((promiseResolve, promiseReject) => {
+    resolve = promiseResolve;
+    reject = promiseReject;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("useUpload", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -68,7 +78,54 @@ describe("useUpload", () => {
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       2,
       `${API_BASE_URL}/api/cv/analysis-1/status`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it("does not update state or schedule a poll after unmounting while upload is pending", async () => {
+    const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
+    const uploadRequest = deferred();
+    const renderSnapshots = [];
+    globalThis.fetch.mockReturnValueOnce(uploadRequest.promise);
+
+    const { result, unmount } = renderHook(() => {
+      const uploadState = useUpload();
+      renderSnapshots.push({
+        status: uploadState.status,
+        currentStep: uploadState.currentStep,
+        analysisId: uploadState.analysisId,
+        result: uploadState.result,
+        error: uploadState.error,
+      });
+      return uploadState;
+    });
+
+    let uploadPromise;
+    await act(async () => {
+      uploadPromise = result.current.upload(file, "Backend role");
+    });
+
+    expect(renderSnapshots.at(-1)).toEqual({
+      status: "uploading",
+      currentStep: 0,
+      analysisId: null,
+      result: null,
+      error: null,
+    });
+
+    const renderCountBeforeUnmount = renderSnapshots.length;
+    unmount();
+
+    await act(async () => {
+      uploadRequest.resolve(
+        await jsonResponse({ analysis_id: "analysis-unmounted" }),
+      );
+      await uploadPromise;
+    });
+
+    expect(renderSnapshots).toHaveLength(renderCountBeforeUnmount);
+    expect(result.current.analysisId).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("mirrors step_label/current_step and fetches a VS-1 fallback result when done result is unavailable", async () => {
@@ -116,6 +173,7 @@ describe("useUpload", () => {
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       4,
       `${API_BASE_URL}/api/cv/analysis-2`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(result.current.status).toBe("Hoan tat phan tich CV.");
     expect(result.current.currentStep).toBe(4);
@@ -256,6 +314,7 @@ describe("useUpload", () => {
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       4,
       `${API_BASE_URL}/api/cv/analysis-retry/status`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
