@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import TypeAlias
+
+
+SkillEntry: TypeAlias = str | list[str]
+
+REQUIRED_CATEGORIES = frozenset(
+    {
+        "languages",
+        "frameworks",
+        "databases",
+        "cloud_devops",
+        "tools",
+    }
+)
+ARTIFACT_PATH = Path(__file__).resolve().parent / "artifacts" / "it_skills.json"
+
+
+class SkillTaxonomy:
+    def __init__(self, artifact_path: Path = ARTIFACT_PATH) -> None:
+        self.artifact_path = artifact_path
+        self.taxonomy = self._load_taxonomy(artifact_path)
+        self.lookup = self._build_lookup(self.taxonomy)
+
+    def normalize_skill(self, raw: str) -> tuple[str, str]:
+        normalized = _lookup_key(raw)
+        if normalized in self.lookup:
+            return self.lookup[normalized]
+        return raw, "other"
+
+    def _load_taxonomy(self, artifact_path: Path) -> dict[str, list[SkillEntry]]:
+        try:
+            raw_taxonomy = json.loads(artifact_path.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                f"Skill taxonomy artifact not found: {artifact_path}"
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"Skill taxonomy artifact is invalid JSON: {artifact_path}"
+            ) from exc
+
+        if not isinstance(raw_taxonomy, dict):
+            raise RuntimeError("Skill taxonomy artifact must be a JSON object")
+
+        missing = REQUIRED_CATEGORIES - set(raw_taxonomy)
+        if missing:
+            raise RuntimeError(
+                "Skill taxonomy artifact is missing categories: "
+                + ", ".join(sorted(missing))
+            )
+
+        extra = set(raw_taxonomy) - REQUIRED_CATEGORIES
+        if extra:
+            raise RuntimeError(
+                "Skill taxonomy artifact has unknown categories: "
+                + ", ".join(sorted(extra))
+            )
+
+        taxonomy: dict[str, list[SkillEntry]] = {}
+        for category in REQUIRED_CATEGORIES:
+            entries = raw_taxonomy[category]
+            if not isinstance(entries, list):
+                raise RuntimeError(
+                    f"Skill taxonomy category '{category}' must be a list"
+                )
+            taxonomy[category] = entries
+        return taxonomy
+
+    def _build_lookup(
+        self,
+        taxonomy: dict[str, list[SkillEntry]],
+    ) -> dict[str, tuple[str, str]]:
+        lookup: dict[str, tuple[str, str]] = {}
+        for category, entries in taxonomy.items():
+            for entry in entries:
+                canonical, aliases = _entry_names(entry, category)
+                for alias in aliases:
+                    lookup[_lookup_key(alias)] = (canonical, category)
+        return lookup
+
+
+@lru_cache(maxsize=1)
+def get_skill_taxonomy() -> SkillTaxonomy:
+    return SkillTaxonomy()
+
+
+def normalize_skill(raw: str) -> tuple[str, str]:
+    return get_skill_taxonomy().normalize_skill(raw)
+
+
+def _entry_names(entry: SkillEntry, category: str) -> tuple[str, list[str]]:
+    if isinstance(entry, str):
+        if not entry.strip():
+            raise RuntimeError(
+                f"Skill taxonomy category '{category}' contains an empty skill"
+            )
+        return entry, [entry]
+
+    if isinstance(entry, list) and entry:
+        aliases = []
+        for alias in entry:
+            if not isinstance(alias, str) or not alias.strip():
+                raise RuntimeError(
+                    f"Skill taxonomy category '{category}' has an invalid alias group"
+                )
+            aliases.append(alias)
+        return aliases[0], aliases
+
+    raise RuntimeError(
+        f"Skill taxonomy category '{category}' entries must be strings or alias lists"
+    )
+
+
+def _lookup_key(skill: str) -> str:
+    return re.sub(r"\s+", "", skill.casefold())

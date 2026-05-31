@@ -28,3 +28,16 @@ def test_it_skills_artifact_has_required_categories_and_minimum_entries() -> Non
     for category in EXPECTED_CATEGORIES:
         assert isinstance(taxonomy[category], list)
         assert len(taxonomy[category]) >= 50
+
+
+def test_skill_taxonomy_is_singleton_and_normalizes_react_alias() -> None:
+    from app.ml.skill_taxonomy import get_skill_taxonomy
+    from app.ml.skill_taxonomy import normalize_skill
+
+    get_skill_taxonomy.cache_clear()
+
+    first = get_skill_taxonomy()
+    second = get_skill_taxonomy()
+
+    assert first is second
+    assert normalize_skill("ReactJS") == ("React", "frameworks")
