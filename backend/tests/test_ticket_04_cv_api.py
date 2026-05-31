@@ -34,6 +34,12 @@ from app.main import app  # noqa: E402
 
 importlib.import_module("app.db.models")
 
+TEST_LOOP = asyncio.new_event_loop()
+
+
+def run_async(coro):
+    return TEST_LOOP.run_until_complete(coro)
+
 
 def _database_name(database_url: str) -> str:
     return database_url.rsplit("/", maxsplit=1)[-1].split("?", maxsplit=1)[0]
@@ -130,7 +136,7 @@ async def _fetch_cv_upload(analysis_id):
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    asyncio.run(_reset_schema())
+    run_async(_reset_schema())
     engine = create_async_engine(TEST_DATABASE_URL)
     sessionmaker = async_sessionmaker(
         bind=engine,
@@ -147,7 +153,7 @@ def client() -> Iterator[TestClient]:
         yield TestClient(app)
     finally:
         app.dependency_overrides.clear()
-        asyncio.run(engine.dispose())
+        run_async(engine.dispose())
 
 
 def test_upload_returns_processing_response_under_500ms(
@@ -192,9 +198,9 @@ def test_status_returns_current_step_and_step_label(
     from app.api.routes.cv import update_progress
 
     analysis_id = uuid4()
-    asyncio.run(_insert_cv_upload(analysis_id))
+    run_async(_insert_cv_upload(analysis_id))
 
-    asyncio.run(
+    run_async(
         update_progress(
             analysis_id,
             2,
@@ -254,7 +260,7 @@ def test_upload_sends_file_to_storage_and_persists_object_name(
             "content_type": "application/pdf",
         }
     ]
-    cv_upload = asyncio.run(_fetch_cv_upload(response.json()["analysis_id"]))
+    cv_upload = run_async(_fetch_cv_upload(response.json()["analysis_id"]))
     assert cv_upload.file_url == "cv/test_resume.pdf"
     assert cv_upload.file_name == "resume.pdf"
 
@@ -286,7 +292,7 @@ def test_upload_stores_file_in_minio(
     )
 
     assert response.status_code == 200, response.text
-    cv_upload = asyncio.run(_fetch_cv_upload(response.json()["analysis_id"]))
+    cv_upload = run_async(_fetch_cv_upload(response.json()["analysis_id"]))
     assert cv_upload.file_url is not None
 
     settings = get_settings()
@@ -371,3 +377,38 @@ def test_upload_rejects_file_over_size_limit(
 
     assert response.status_code == 400
     assert storage_called is False
+
+
+def test_pipeline_stub_transitions_status_to_done(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    from app.api.routes import cv as cv_route
+
+    sleep_calls: list[int] = []
+
+    async def fake_sleep(seconds: int) -> None:
+        sleep_calls.append(seconds)
+
+    analysis_id = uuid4()
+    run_async(_insert_cv_upload(analysis_id))
+    monkeypatch.setattr(cv_route.asyncio, "sleep", fake_sleep)
+
+    run_async(cv_route.run_pipeline_stub(analysis_id))
+
+    cv_upload = run_async(_fetch_cv_upload(analysis_id))
+    assert sleep_calls == [5]
+    assert cv_upload.status == "done"
+    assert cv_upload.progress_json is None
+
+    response = client.get(f"/api/cv/{analysis_id}/status")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "status": "done",
+        "current_step": 4,
+        "step_label": "Hoàn tất phân tích CV.",
+        "error_message": None,
+    }

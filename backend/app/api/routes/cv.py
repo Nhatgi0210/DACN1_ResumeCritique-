@@ -44,7 +44,28 @@ def _validate_upload(filename: str, content_type: str | None, file_size: int) ->
 
 
 async def run_pipeline_stub(analysis_id: uuid.UUID) -> None:
-    await asyncio.sleep(5)
+    try:
+        await update_progress(analysis_id, 1, "Đang trích xuất text từ CV...")
+        await asyncio.sleep(5)
+        async with AsyncSessionLocal() as session:
+            cv_upload = await session.get(CVUpload, analysis_id)
+            if cv_upload is None:
+                return
+            cv_upload.status = "done"
+            cv_upload.progress_json = None
+            await session.commit()
+    except Exception as exc:
+        async with AsyncSessionLocal() as session:
+            cv_upload = await session.get(CVUpload, analysis_id)
+            if cv_upload is None:
+                return
+            cv_upload.status = "error"
+            cv_upload.progress_json = {
+                "current_step": 1,
+                "step_label": "Không thể xử lý CV.",
+                "error_message": str(exc),
+            }
+            await session.commit()
 
 
 async def update_progress(analysis_id: uuid.UUID, step: int, label: str) -> None:
