@@ -195,6 +195,18 @@ def test_upload_returns_processing_response_under_500ms(
     assert isinstance(payload["analysis_id"], str)
 
 
+def test_upload_openapi_accepts_optional_jd_text_form_field() -> None:
+    schema = app.openapi()
+    request_body_ref = schema["paths"]["/api/cv/upload"]["post"]["requestBody"][
+        "content"
+    ]["multipart/form-data"]["schema"]["$ref"]
+    schema_name = request_body_ref.rsplit("/", maxsplit=1)[-1]
+    properties = schema["components"]["schemas"][schema_name]["properties"]
+
+    assert "file" in properties
+    assert "jd_text" in properties
+
+
 def test_status_returns_current_step_and_step_label(
     client: TestClient,
 ) -> None:

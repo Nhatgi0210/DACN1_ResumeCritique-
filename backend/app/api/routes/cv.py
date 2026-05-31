@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,8 +86,10 @@ async def update_progress(analysis_id: uuid.UUID, step: int, label: str) -> None
 async def upload_cv(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    jd_text: str | None = Form(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> UploadResponse:
+    _ = jd_text
     file_bytes = await file.read()
     _validate_upload(file.filename or "", file.content_type, len(file_bytes))
 
