@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -115,7 +115,14 @@ function getProgressPercent(currentStep) {
 
 function ProcessingPage({ uploadState }) {
   const { analysisId } = useParams();
+  const navigate = useNavigate();
   const progressPercent = getProgressPercent(uploadState.currentStep);
+
+  useEffect(() => {
+    if (uploadState.result?.status === "done") {
+      navigate(`/result/${uploadState.result.analysis_id || analysisId}`);
+    }
+  }, [analysisId, navigate, uploadState.result]);
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-950">
@@ -177,6 +184,22 @@ function ProcessingPage({ uploadState }) {
   );
 }
 
+function ResultPage({ uploadState }) {
+  const { analysisId } = useParams();
+  const stubResult = {
+    status: "done",
+    analysis_id: uploadState.result?.analysis_id || analysisId,
+  };
+
+  return (
+    <main className="min-h-screen bg-slate-950 p-6 text-slate-50">
+      <pre className="whitespace-pre-wrap text-sm">
+        {JSON.stringify(stubResult, null, 2)}
+      </pre>
+    </main>
+  );
+}
+
 function AppRoutes() {
   const uploadState = useUpload();
 
@@ -186,6 +209,10 @@ function AppRoutes() {
       <Route
         path="/processing/:analysisId"
         element={<ProcessingPage uploadState={uploadState} />}
+      />
+      <Route
+        path="/result/:analysisId"
+        element={<ResultPage uploadState={uploadState} />}
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

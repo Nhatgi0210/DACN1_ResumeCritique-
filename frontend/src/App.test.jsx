@@ -74,4 +74,25 @@ describe("TICKET-06 upload flow", () => {
     expect(screen.getByText("Cluster")).toBeInTheDocument();
     expect(screen.getByText("Feedback")).toBeInTheDocument();
   });
+
+  it("navigates to result stub JSON when processing is done", async () => {
+    useUpload.mockReturnValue({
+      upload: vi.fn(),
+      status: "Hoan tat phan tich CV.",
+      currentStep: 4,
+      analysisId: "analysis-3",
+      result: { status: "done", analysis_id: "analysis-3" },
+      error: null,
+      retry: vi.fn(),
+    });
+    window.history.pushState({}, "", "/processing/analysis-3");
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/result/analysis-3");
+    });
+    expect(screen.getByText(/"status": "done"/)).toBeInTheDocument();
+    expect(screen.getByText(/"analysis_id": "analysis-3"/)).toBeInTheDocument();
+  });
 });
