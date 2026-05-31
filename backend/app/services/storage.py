@@ -1,5 +1,6 @@
 import asyncio
 import io
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from minio import Minio
 from app.config import get_settings
 
 
+logger = logging.getLogger(__name__)
 _SAFE_FILENAME_PATTERN = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -29,9 +31,16 @@ class StorageService:
     bucket_name: str
 
     async def ensure_bucket_exists(self) -> None:
-        exists = await asyncio.to_thread(self.client.bucket_exists, self.bucket_name)
-        if not exists:
-            await asyncio.to_thread(self.client.make_bucket, self.bucket_name)
+        try:
+            exists = await asyncio.to_thread(self.client.bucket_exists, self.bucket_name)
+            if not exists:
+                await asyncio.to_thread(self.client.make_bucket, self.bucket_name)
+        except Exception:
+            logger.warning(
+                "Could not ensure MinIO bucket exists: %s",
+                self.bucket_name,
+                exc_info=True,
+            )
 
     async def upload_file(
         self,
