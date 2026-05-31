@@ -8,3 +8,40 @@ def test_build_feature_vector_returns_stable_80_dim_shape_for_sparse_cv() -> Non
 
     assert isinstance(vector, np.ndarray)
     assert vector.shape == (80,)
+
+
+def test_build_feature_vector_normalizes_all_values_to_unit_range() -> None:
+    oversized_cv = {
+        "skills": {
+            "languages": [f"UnknownLang{i}" for i in range(100)],
+            "frameworks": [f"UnknownFramework{i}" for i in range(100)],
+        },
+        "experience": [
+            {
+                "title": "Senior Software Engineer",
+                "company": f"Company {index}",
+                "duration_months": 240,
+                "tech_stack": [f"UnknownStack{index}"],
+                "bullet_points": ["Built backend services"],
+            }
+            for index in range(25)
+        ],
+        "projects": [
+            {
+                "name": f"Project {index}",
+                "description": "Project description",
+                "tech_stack": [f"UnknownProjectTech{index}"],
+                "github_url": None,
+                "live_url": None,
+            }
+            for index in range(25)
+        ],
+    }
+
+    vector = build_feature_vector(oversized_cv)
+
+    assert np.all(vector >= 0)
+    assert np.all(vector <= 1)
+    assert vector[76] == 1.0
+    assert vector[77] == 1.0
+    assert vector[79] == 1.0
