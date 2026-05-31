@@ -90,4 +90,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pass
+    op.drop_index("idx_feedback_cv_id", table_name="feedback_results")
+    op.drop_index("idx_cv_uploads_created_at", table_name="cv_uploads")
+    op.drop_index("idx_cv_uploads_user_id", table_name="cv_uploads")
+    op.drop_table("rewrites")
+    op.drop_table("cluster_profiles")
+    op.drop_table("feedback_results")
+    op.drop_table("cv_uploads")
+    op.drop_table("users")

@@ -274,3 +274,24 @@ def test_sqlalchemy_model_metadata_matches_ticket_02_tables() -> None:
     feedback_results = Base.metadata.tables["feedback_results"]
     assert feedback_results.c.token_count.nullable is True
     assert any(index.name == "idx_feedback_cv_id" for index in feedback_results.indexes)
+
+
+def test_alembic_downgrade_minus_one_removes_ticket_02_schema() -> None:
+    _upgrade_empty_database()
+
+    result = _run_alembic("downgrade", "-1")
+
+    assert result.returncode == 0, result.stderr
+    state = asyncio.run(_fetch_schema_state())
+    assert {
+        "users",
+        "cv_uploads",
+        "feedback_results",
+        "cluster_profiles",
+        "rewrites",
+    }.isdisjoint(state["tables"])
+    assert {
+        "idx_cv_uploads_user_id",
+        "idx_cv_uploads_created_at",
+        "idx_feedback_cv_id",
+    }.isdisjoint(state["indexes"])
