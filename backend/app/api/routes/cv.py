@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -23,11 +24,11 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 
 class UploadResponse(BaseModel):
     analysis_id: uuid.UUID
-    status: str
+    status: Literal["processing"]
 
 
 class StatusResponse(BaseModel):
-    status: str
+    status: Literal["pending", "processing", "done", "error"]
     current_step: int
     step_label: str
     error_message: str | None = None
@@ -105,6 +106,11 @@ async def upload_cv(
             file_name=file.filename or "cv",
             file_url=file_url,
             status="pending",
+            progress_json={
+                "current_step": 0,
+                "step_label": "Đang chuẩn bị...",
+                "error_message": None,
+            },
         )
     )
     await session.commit()

@@ -3,6 +3,7 @@ import importlib
 import os
 import time
 from collections.abc import AsyncIterator, Iterator
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -167,6 +168,8 @@ def test_upload_returns_processing_response_under_500ms(
 ) -> None:
     from app.api.routes import cv as cv_route
 
+    scheduled_tasks: list[tuple[object, tuple[object, ...], dict[str, object]]] = []
+
     async def fake_upload_file(
         file_bytes: bytes,
         filename: str,
@@ -174,11 +177,11 @@ def test_upload_returns_processing_response_under_500ms(
     ) -> str:
         return f"cv/test_{filename}"
 
-    async def fake_run_pipeline_stub(analysis_id) -> None:  # noqa: ANN001
-        return None
+    def fake_add_task(self, func, *args, **kwargs) -> None:  # noqa: ANN001
+        scheduled_tasks.append((func, args, kwargs))
 
     monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
-    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+    monkeypatch.setattr(cv_route.BackgroundTasks, "add_task", fake_add_task)
 
     started_at = time.perf_counter()
     response = client.post(
@@ -193,6 +196,10 @@ def test_upload_returns_processing_response_under_500ms(
     payload = response.json()
     assert payload["status"] == "processing"
     assert isinstance(payload["analysis_id"], str)
+    analysis_id = UUID(payload["analysis_id"])
+    assert scheduled_tasks == [
+        (cv_route.run_pipeline_stub, (analysis_id,), {}),
+    ]
 
 
 def test_upload_openapi_accepts_optional_jd_text_form_field() -> None:
@@ -207,11 +214,27 @@ def test_upload_openapi_accepts_optional_jd_text_form_field() -> None:
     assert "jd_text" in properties
 
 
+def test_cv_response_schemas_constrain_status_values() -> None:
+    schema = app.openapi()
+
+    upload_response_schema = schema["components"]["schemas"]["UploadResponse"]
+    assert upload_response_schema["properties"]["status"] == {
+        "const": "processing",
+        "title": "Status",
+        "type": "string",
+    }
+
+    status_response_schema = schema["components"]["schemas"]["StatusResponse"]
+    assert status_response_schema["properties"]["status"] == {
+        "enum": ["pending", "processing", "done", "error"],
+        "title": "Status",
+        "type": "string",
+    }
+
+
 def test_status_returns_current_step_and_step_label(
     client: TestClient,
 ) -> None:
-    from uuid import uuid4
-
     from app.api.routes.cv import update_progress
 
     analysis_id = uuid4()
@@ -234,6 +257,14 @@ def test_status_returns_current_step_and_step_label(
         "step_label": "Đang tính điểm và trích xuất đặc trưng...",
         "error_message": None,
     }
+
+
+def test_status_returns_404_for_unknown_analysis_id(
+    client: TestClient,
+) -> None:
+    response = client.get(f"/api/cv/{uuid4()}/status")
+
+    assert response.status_code == 404
 
 
 def test_upload_sends_file_to_storage_and_persists_object_name(
@@ -280,6 +311,11 @@ def test_upload_sends_file_to_storage_and_persists_object_name(
     cv_upload = run_async(_fetch_cv_upload(response.json()["analysis_id"]))
     assert cv_upload.file_url == "cv/test_resume.pdf"
     assert cv_upload.file_name == "resume.pdf"
+    assert cv_upload.progress_json == {
+        "current_step": 0,
+        "step_label": "Đang chuẩn bị...",
+        "error_message": None,
+    }
 
 
 def test_upload_stores_file_in_minio(
@@ -396,12 +432,42 @@ def test_upload_rejects_file_over_size_limit(
     assert storage_called is False
 
 
+def test_pipeline_stub_transitions_status_to_error_on_failure(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    async def failing_update_progress(
+        analysis_id,  # noqa: ANN001
+        step: int,
+        label: str,
+    ) -> None:
+        raise RuntimeError("pipeline failed")
+
+    analysis_id = uuid4()
+    run_async(_insert_cv_upload(analysis_id))
+    monkeypatch.setattr(cv_route, "update_progress", failing_update_progress)
+
+    run_async(cv_route.run_pipeline_stub(analysis_id))
+
+    cv_upload = run_async(_fetch_cv_upload(analysis_id))
+    assert cv_upload.status == "error"
+    assert cv_upload.progress_json is not None
+    assert cv_upload.progress_json["error_message"] == "pipeline failed"
+
+    response = client.get(f"/api/cv/{analysis_id}/status")
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["status"] == "error"
+    assert payload["error_message"]
+
+
 def test_pipeline_stub_transitions_status_to_done(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from uuid import uuid4
-
     from app.api.routes import cv as cv_route
 
     sleep_calls: list[int] = []
