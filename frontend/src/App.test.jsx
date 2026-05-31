@@ -31,7 +31,7 @@ describe("TICKET-06 upload flow", () => {
 
     render(<App />);
 
-    fireEvent.change(screen.getByLabelText(/chon file cv/i), {
+    fireEvent.change(screen.getByLabelText(/chọn file cv/i), {
       target: { files: [file] },
     });
     fireEvent.change(screen.getByLabelText(/paste job description/i), {
@@ -41,7 +41,7 @@ describe("TICKET-06 upload flow", () => {
     expect(screen.getByText("resume.pdf")).toBeInTheDocument();
     expect(screen.getByText("6 B")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /phan tich cv/i }));
+    fireEvent.click(screen.getByRole("button", { name: /phân tích cv/i }));
 
     await waitFor(() => {
       expect(upload).toHaveBeenCalledWith(file, "Backend intern role");
@@ -94,5 +94,68 @@ describe("TICKET-06 upload flow", () => {
     });
     expect(screen.getByText(/"status": "done"/)).toBeInTheDocument();
     expect(screen.getByText(/"analysis_id": "analysis-3"/)).toBeInTheDocument();
+  });
+
+  it("shows a toast-style error with retry action on processing failure", () => {
+    const retry = vi.fn();
+    useUpload.mockReturnValue({
+      upload: vi.fn(),
+      status: "Khong the xu ly CV.",
+      currentStep: 1,
+      analysisId: "analysis-error",
+      result: null,
+      error: "Pipeline failed.",
+      retry,
+    });
+    window.history.pushState({}, "", "/processing/analysis-error");
+
+    render(<App />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Pipeline failed.");
+    fireEvent.click(screen.getByRole("button", { name: /thử lại/i }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("covers the VS-1 upload to processing to result flow", async () => {
+    const upload = vi.fn().mockResolvedValue("analysis-smoke");
+    const uploadState = {
+      upload,
+      status: "idle",
+      currentStep: 0,
+      analysisId: null,
+      result: null,
+      error: null,
+      retry: vi.fn(),
+    };
+    useUpload.mockImplementation(() => uploadState);
+    const file = new File(["resume"], "resume.pdf", {
+      type: "application/pdf",
+    });
+
+    const { rerender } = render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/chọn file cv/i), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /phân tích cv/i }));
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/processing/analysis-smoke");
+    });
+
+    uploadState.status = "Dang tao feedback...";
+    uploadState.currentStep = 4;
+    uploadState.analysisId = "analysis-smoke";
+    rerender(<App />);
+
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
+
+    uploadState.result = { status: "done", analysis_id: "analysis-smoke" };
+    rerender(<App />);
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/result/analysis-smoke");
+    });
+    expect(screen.getByText(/"analysis_id": "analysis-smoke"/)).toBeInTheDocument();
   });
 });

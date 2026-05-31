@@ -1,9 +1,26 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.cv import router as cv_router
+from app.config import get_settings
 from app.services.storage import ensure_bucket_exists
 
 app = FastAPI(title="Resume Critique IT")
+
+settings = get_settings()
+allowed_origins = [
+    origin.strip()
+    for origin in settings.BACKEND_CORS_ORIGINS.split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(cv_router, prefix="/api")
 
 
