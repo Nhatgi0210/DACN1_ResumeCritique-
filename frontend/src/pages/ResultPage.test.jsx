@@ -115,4 +115,16 @@ describe("ResultPage", () => {
 
     expect(retry).toHaveBeenCalledTimes(1);
   });
+
+  it("shows score and feedback placeholder sections", () => {
+    renderResultPage();
+
+    expect(
+      screen.getByRole("heading", { name: "Điểm số" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Feedback" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Sắp ra mắt...")).toHaveLength(2);
+  });
 });

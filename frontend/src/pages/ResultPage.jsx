@@ -117,6 +117,17 @@ export default function ResultPage({ uploadState }) {
               </div>
             </section>
 
+            <section className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-lg border border-dashed border-slate-300 bg-white p-5">
+                <h2 className="text-xl font-semibold">Điểm số</h2>
+                <p className="mt-2 text-slate-700">Sắp ra mắt...</p>
+              </div>
+              <div className="rounded-lg border border-dashed border-slate-300 bg-white p-5">
+                <h2 className="text-xl font-semibold">Feedback</h2>
+                <p className="mt-2 text-slate-700">Sắp ra mắt...</p>
+              </div>
+            </section>
+
             <section>
               <h2 className="text-xl font-semibold">Kinh nghiệm</h2>
               {experience.length ? (
