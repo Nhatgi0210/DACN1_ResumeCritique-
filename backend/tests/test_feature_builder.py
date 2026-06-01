@@ -51,27 +51,20 @@ def test_build_feature_vector_normalizes_react_aliases_to_same_vector() -> None:
     reactjs_cv = {"skills": {"frameworks": ["ReactJS"]}}
     react_cv = {"skills": {"frameworks": ["React"]}}
     reactjs_vector = build_feature_vector(reactjs_cv)
+    react_slot_index = 15
 
     assert reactjs_vector[:75].sum() > 0
+    assert reactjs_vector[react_slot_index] > 0
     assert np.array_equal(reactjs_vector, build_feature_vector(react_cv))
 
 
 def test_build_feature_vector_handles_missing_skills_section() -> None:
     cv_without_skills = {
-        "experience": [
-            {
-                "title": "Software Engineering Intern",
-                "company": "Example Co",
-                "duration_months": 6,
-                "tech_stack": ["Python"],
-                "bullet_points": ["Built APIs with Python"],
-            }
-        ],
         "projects": [
             {
                 "name": "Portfolio",
                 "description": "Frontend project",
-                "tech_stack": ["React"],
+                "tech_stack": ["Python", "React"],
                 "github_url": None,
                 "live_url": None,
             }
@@ -79,9 +72,29 @@ def test_build_feature_vector_handles_missing_skills_section() -> None:
     }
 
     vector = build_feature_vector(cv_without_skills)
+    python_slot_index = 2
 
     assert vector.shape == (80,)
     assert np.all(vector >= 0)
     assert np.all(vector <= 1)
     assert vector[:75].sum() > 0
-    assert vector[78] == 1.0
+    assert vector[python_slot_index] == 0.2
+    assert vector[75] == 2 / 30
+    assert vector[76] == 0.0
+
+
+def test_build_feature_vector_internship_flag_uses_whole_word_match() -> None:
+    vector = build_feature_vector(
+        {
+            "experience": [
+                {
+                    "title": "International Platform Engineer",
+                    "company": "Internal Tools",
+                    "duration_months": 12,
+                    "bullet_points": ["Built interpreter tooling"],
+                }
+            ]
+        }
+    )
+
+    assert vector[78] == 0.0

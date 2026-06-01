@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from app.ml.skill_taxonomy import get_skill_taxonomy
@@ -20,7 +22,7 @@ EXPERIENCE_MONTHS_CAP = 120
 JOB_COUNT_CAP = 10
 PROJECT_COUNT_CAP = 10
 PROJECT_TECH_DIVERSITY_CAP = 30
-INTERNSHIP_MARKERS = ("intern", "internship", "thực tập")
+INTERNSHIP_PATTERN = re.compile(r"\bintern\b|\bthực tập\b", re.IGNORECASE)
 
 
 def build_feature_vector(cv_json: dict[str, object]) -> np.ndarray:
@@ -107,16 +109,7 @@ def _string_items(value: object) -> list[str]:
 
 def _category_slots(category: str) -> list[str]:
     taxonomy = get_skill_taxonomy()
-    entries = taxonomy.taxonomy.get(category, [])
-    return [_canonical_skill(entry) for entry in entries[:CATEGORY_SLOT_COUNT]]
-
-
-def _canonical_skill(entry: object) -> str:
-    if isinstance(entry, str):
-        return entry
-    if isinstance(entry, list) and entry and isinstance(entry[0], str):
-        return entry[0]
-    return ""
+    return taxonomy.canonical_skills_for_category(category)[:CATEGORY_SLOT_COUNT]
 
 
 def _duration_months(value: object) -> int:
@@ -138,10 +131,8 @@ def _has_internship(experience: list[object]) -> bool:
             item.get("company"),
             *_string_items(item.get("bullet_points")),
         ]
-        searchable_text = " ".join(
-            part for part in text_parts if isinstance(part, str)
-        ).casefold()
-        if any(marker in searchable_text for marker in INTERNSHIP_MARKERS):
+        searchable_text = " ".join(part for part in text_parts if isinstance(part, str))
+        if INTERNSHIP_PATTERN.search(searchable_text):
             return True
     return False
 

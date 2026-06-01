@@ -49,6 +49,12 @@ class SkillTaxonomy:
             return self.lookup[matched_key]
         return raw, "other"
 
+    def canonical_skills_for_category(self, category: str) -> list[str]:
+        return [
+            _entry_names(entry, category)[0]
+            for entry in self.taxonomy.get(category, [])
+        ]
+
     def _load_taxonomy(self, artifact_path: Path) -> dict[str, list[SkillEntry]]:
         try:
             raw_taxonomy = json.loads(artifact_path.read_text(encoding="utf-8"))
