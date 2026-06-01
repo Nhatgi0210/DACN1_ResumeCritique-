@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -92,5 +92,27 @@ describe("ResultPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("FastAPI")).toBeInTheDocument();
     expect(screen.queryByText(/"analysis_id"/)).not.toBeInTheDocument();
+  });
+
+  it("shows a Vietnamese error state with a retry button", () => {
+    const retry = vi.fn();
+    renderResultPage({
+      result: {
+        analysis_id: "analysis-error",
+        status: "error",
+      },
+      error: "Không thể trích xuất text từ CV scan.",
+      retry,
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Không thể hiển thị kết quả phân tích CV.",
+    );
+    expect(screen.getByText("Không thể trích xuất text từ CV scan.")).toBeInTheDocument();
+
+    const retryButton = screen.getByRole("button", { name: "Thử lại" });
+    fireEvent.click(retryButton);
+
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });

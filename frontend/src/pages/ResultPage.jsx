@@ -35,6 +35,11 @@ export default function ResultPage({ uploadState }) {
   const contact = cvJson?.contact || {};
   const experience = cvJson?.experience || [];
   const projects = cvJson?.projects || [];
+  const hasError = result?.status === "error" || Boolean(uploadState.error);
+
+  function handleRetry() {
+    void uploadState.retry();
+  }
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-950">
@@ -49,7 +54,26 @@ export default function ResultPage({ uploadState }) {
           Mã phân tích: {result?.analysis_id || analysisId}
         </p>
 
-        {!cvJson ? (
+        {hasError ? (
+          <section
+            className="mt-8 rounded-lg border border-red-200 bg-red-50 p-5 text-red-950"
+            role="alert"
+          >
+            <h2 className="text-xl font-semibold">
+              Không thể hiển thị kết quả phân tích CV.
+            </h2>
+            <p className="mt-2 text-sm">
+              {uploadState.error || "Đã xảy ra lỗi khi phân tích CV."}
+            </p>
+            <button
+              className="mt-4 inline-flex h-10 items-center justify-center rounded-lg bg-red-700 px-4 text-sm font-semibold text-white transition hover:bg-red-800"
+              onClick={handleRetry}
+              type="button"
+            >
+              Thử lại
+            </button>
+          </section>
+        ) : !cvJson ? (
           <section className="mt-8 rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="text-xl font-semibold">Chưa có dữ liệu CV</h2>
             <p className="mt-2 text-slate-700">
