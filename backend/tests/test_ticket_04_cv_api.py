@@ -2,10 +2,13 @@ import asyncio
 import importlib
 import os
 import time
+from io import BytesIO
 from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
+import fitz
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
 from minio import Minio
 from minio.error import S3Error
@@ -37,10 +40,22 @@ from app.main import app  # noqa: E402
 importlib.import_module("app.db.models")
 
 TEST_LOOP = asyncio.new_event_loop()
+DOCX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
 
 
 def run_async(coro):
     return TEST_LOOP.run_until_complete(coro)
+
+
+def _make_docx_bytes(lines: list[str]) -> bytes:
+    document = Document()
+    for line in lines:
+        document.add_paragraph(line)
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
 
 
 def _database_name(database_url: str) -> str:
@@ -198,7 +213,11 @@ def test_upload_returns_processing_response_under_500ms(
     assert isinstance(payload["analysis_id"], str)
     analysis_id = UUID(payload["analysis_id"])
     assert scheduled_tasks == [
-        (cv_route.run_pipeline_stub, (analysis_id,), {}),
+        (
+            cv_route.run_pipeline_v2,
+            (analysis_id, b"%PDF-1.4 test resume", "application/pdf"),
+            {},
+        ),
     ]
 
 
@@ -267,6 +286,120 @@ def test_status_returns_404_for_unknown_analysis_id(
     assert response.status_code == 404
 
 
+def test_result_returns_404_for_unknown_analysis_id(
+    client: TestClient,
+) -> None:
+    response = client.get(f"/api/cv/{uuid4()}")
+
+    assert response.status_code == 404
+
+
+def test_upload_pipeline_parses_cv_and_result_endpoint_returns_cv_json(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        return f"cv/test_{filename}"
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+
+    cv_bytes = _make_docx_bytes(
+        [
+            "Nguyen Van A",
+            "nguyen@example.com",
+            "Summary",
+            "Backend developer focused on APIs.",
+            "Skills",
+            "Python, FastAPI, PostgreSQL, Docker",
+            "Experience",
+            "Backend Developer",
+            "Example Corp",
+            "- Built FastAPI services with PostgreSQL.",
+            "Projects",
+            "Resume Analyzer",
+            "A CV parser using Python and FastAPI.",
+            "Education",
+            "Example University",
+        ]
+    )
+
+    response = client.post(
+        "/api/cv/upload",
+        files={"file": ("resume.docx", cv_bytes, DOCX_CONTENT_TYPE)},
+    )
+
+    assert response.status_code == 200, response.text
+    analysis_id = response.json()["analysis_id"]
+
+    status_response = client.get(f"/api/cv/{analysis_id}/status")
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json()["status"] == "done"
+
+    cv_upload = run_async(_fetch_cv_upload(analysis_id))
+    assert cv_upload.cv_json["contact"]["email"] == "nguyen@example.com"
+    assert cv_upload.cv_json["projects"][0]["name"] == "Resume Analyzer"
+
+    result_response = client.get(f"/api/cv/{analysis_id}")
+
+    assert result_response.status_code == 200, result_response.text
+    payload = result_response.json()
+    assert payload["analysis_id"] == analysis_id
+    assert payload["status"] == "done"
+    assert payload["file_name"] == "resume.docx"
+    assert "created_at" in payload
+    assert payload["cv_json"]["contact"]["email"] == "nguyen@example.com"
+    assert payload["cv_json"]["summary"] == "Backend developer focused on APIs."
+    assert "Python" in payload["cv_json"]["skills"]["languages"]
+    assert "FastAPI" in payload["cv_json"]["skills"]["frameworks"]
+    assert payload["cv_json"]["experience"][0]["title"] == "Backend Developer"
+    assert payload["cv_json"]["projects"][0]["name"] == "Resume Analyzer"
+
+
+def test_upload_scan_cv_sets_status_error_with_clear_parse_message(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        return f"cv/test_{filename}"
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+
+    document = fitz.open()
+    document.new_page()
+    scan_pdf_bytes = document.tobytes()
+    document.close()
+
+    response = client.post(
+        "/api/cv/upload",
+        files={"file": ("scan.pdf", scan_pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 200, response.text
+    analysis_id = response.json()["analysis_id"]
+
+    status_response = client.get(f"/api/cv/{analysis_id}/status")
+
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json() == {
+        "status": "error",
+        "current_step": 1,
+        "step_label": "Không thể xử lý CV.",
+        "error_message": "Không thể trích xuất text từ CV scan",
+    }
+
+
 def test_upload_sends_file_to_storage_and_persists_object_name(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -289,11 +422,11 @@ def test_upload_sends_file_to_storage_and_persists_object_name(
         )
         return "cv/test_resume.pdf"
 
-    async def fake_run_pipeline_stub(analysis_id) -> None:  # noqa: ANN001
+    async def fake_run_pipeline_v2(*args) -> None:  # noqa: ANN002
         return None
 
     monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
-    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+    monkeypatch.setattr(cv_route, "run_pipeline_v2", fake_run_pipeline_v2)
 
     response = client.post(
         "/api/cv/upload",
@@ -326,12 +459,12 @@ def test_upload_stores_file_in_minio(
     from app.config import get_settings
     from app.services.storage import get_storage_service
 
-    async def fake_run_pipeline_stub(analysis_id) -> None:  # noqa: ANN001
+    async def fake_run_pipeline_v2(*args) -> None:  # noqa: ANN002
         return None
 
     get_settings.cache_clear()
     get_storage_service.cache_clear()
-    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+    monkeypatch.setattr(cv_route, "run_pipeline_v2", fake_run_pipeline_v2)
 
     response = client.post(
         "/api/cv/upload",
@@ -432,7 +565,7 @@ def test_upload_rejects_file_over_size_limit(
     assert storage_called is False
 
 
-def test_pipeline_stub_transitions_status_to_error_on_failure(
+def test_pipeline_v2_transitions_status_to_error_on_failure(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -449,7 +582,13 @@ def test_pipeline_stub_transitions_status_to_error_on_failure(
     run_async(_insert_cv_upload(analysis_id))
     monkeypatch.setattr(cv_route, "update_progress", failing_update_progress)
 
-    run_async(cv_route.run_pipeline_stub(analysis_id))
+    run_async(
+        cv_route.run_pipeline_v2(
+            analysis_id,
+            b"%PDF-1.4 pipeline failure",
+            "application/pdf",
+        )
+    )
 
     cv_upload = run_async(_fetch_cv_upload(analysis_id))
     assert cv_upload.status == "error"
@@ -464,26 +603,27 @@ def test_pipeline_stub_transitions_status_to_error_on_failure(
     assert payload["error_message"]
 
 
-def test_pipeline_stub_transitions_status_to_done(
+def test_pipeline_v2_transitions_status_to_done_and_stub_keeps_legacy_signature(
     client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.api.routes import cv as cv_route
 
-    sleep_calls: list[int] = []
-
-    async def fake_sleep(seconds: int) -> None:
-        sleep_calls.append(seconds)
-
     analysis_id = uuid4()
     run_async(_insert_cv_upload(analysis_id))
-    monkeypatch.setattr(cv_route.asyncio, "sleep", fake_sleep)
 
-    run_async(cv_route.run_pipeline_stub(analysis_id))
+    cv_bytes = _make_docx_bytes(
+        [
+            "Ada Lovelace",
+            "ada@example.com",
+            "Skills",
+            "Python, FastAPI",
+        ]
+    )
+    run_async(cv_route.run_pipeline_v2(analysis_id, cv_bytes, DOCX_CONTENT_TYPE))
 
     cv_upload = run_async(_fetch_cv_upload(analysis_id))
-    assert sleep_calls == [5]
     assert cv_upload.status == "done"
+    assert cv_upload.cv_json["contact"]["email"] == "ada@example.com"
     assert cv_upload.progress_json is None
 
     response = client.get(f"/api/cv/{analysis_id}/status")
@@ -495,3 +635,13 @@ def test_pipeline_stub_transitions_status_to_done(
         "step_label": "Hoàn tất phân tích CV.",
         "error_message": None,
     }
+
+    legacy_analysis_id = uuid4()
+    run_async(_insert_cv_upload(legacy_analysis_id))
+
+    run_async(cv_route.run_pipeline_stub(legacy_analysis_id))
+
+    legacy_cv_upload = run_async(_fetch_cv_upload(legacy_analysis_id))
+    assert legacy_cv_upload.status == "done"
+    assert legacy_cv_upload.cv_json is None
+    assert legacy_cv_upload.progress_json is None

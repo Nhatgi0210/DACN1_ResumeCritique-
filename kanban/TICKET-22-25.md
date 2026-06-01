@@ -106,3 +106,17 @@ Tài liệu học thuật. Có thể làm song song với TICKET-22/23.
 
 - [ ] Báo cáo có đủ các mục theo yêu cầu đồ án
 - [ ] Slide có thể present trong 10 phút
+## Ghi chú từ TICKET-01 review
+- [ ] Bổ sung integration test thật cho infrastructure:
+      - docker compose up → 4 services healthy
+      - GET http://localhost:8000/health → {"status": "ok"}
+      - http://localhost:9001 → 200 OK
+      - Hot reload verify qua container logs
+  Lý do defer: runtime đã verify thủ công, test YAML-only là trade-off chấp nhận được ở VS-1.
+
+  ## Ticket: JD file upload (sau VS-3)
+- Thêm migration: cột jd_file_url vào cv_uploads
+- Sửa POST /upload: nhận jd_file UploadFile, validate, lưu MinIO
+- Sửa UploadPage: thêm file input cho JD (PDF/DOCX, max 2MB)
+- Sửa useUpload: truyền jd_file vào FormData
+- Làm SAU khi TICKET-17 (JD matcher) xong

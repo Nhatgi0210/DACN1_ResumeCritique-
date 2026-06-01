@@ -112,7 +112,7 @@ describe("TICKET-06 upload flow", () => {
     expect(screen.getByText("50%")).toBeInTheDocument();
   });
 
-  it("navigates to result stub JSON when processing is done", async () => {
+  it("navigates to result page when processing is done", async () => {
     useUpload.mockReturnValue({
       upload: vi.fn(),
       status: "Hoan tat phan tich CV.",
@@ -129,8 +129,8 @@ describe("TICKET-06 upload flow", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/result/analysis-3");
     });
-    expect(screen.getByText(/"status": "done"/)).toBeInTheDocument();
-    expect(screen.getByText(/"analysis_id": "analysis-3"/)).toBeInTheDocument();
+    expect(screen.getByText("Kết quả phân tích CV")).toBeInTheDocument();
+    expect(screen.getByText(/analysis-3/)).toBeInTheDocument();
   });
 
   it("shows a toast-style error with retry action on processing failure", () => {
@@ -193,6 +193,7 @@ describe("TICKET-06 upload flow", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/result/analysis-smoke");
     });
-    expect(screen.getByText(/"analysis_id": "analysis-smoke"/)).toBeInTheDocument();
+    expect(screen.getByText("Kết quả phân tích CV")).toBeInTheDocument();
+    expect(screen.getByText(/analysis-smoke/)).toBeInTheDocument();
   });
 });
