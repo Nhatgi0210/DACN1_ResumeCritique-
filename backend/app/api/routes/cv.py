@@ -59,7 +59,21 @@ def _validate_upload(filename: str, content_type: str | None, file_size: int) ->
         raise HTTPException(status_code=400, detail="File exceeds upload size limit")
 
 
-async def run_pipeline_stub(
+async def run_pipeline_stub(analysis_id: uuid.UUID) -> None:
+    try:
+        await update_progress(analysis_id, PARSE_STEP, PARSE_STEP_LABEL)
+        async with AsyncSessionLocal() as session:
+            cv_upload = await session.get(CVUpload, analysis_id)
+            if cv_upload is None:
+                return
+            cv_upload.status = "done"
+            cv_upload.progress_json = None
+            await session.commit()
+    except Exception as exc:
+        await mark_pipeline_error(analysis_id, str(exc))
+
+
+async def run_pipeline_v2(
     analysis_id: uuid.UUID,
     file_bytes: bytes,
     content_type: str,
@@ -142,7 +156,7 @@ async def upload_cv(
     )
     await session.commit()
 
-    background_tasks.add_task(run_pipeline_stub, analysis_id, file_bytes, content_type)
+    background_tasks.add_task(run_pipeline_v2, analysis_id, file_bytes, content_type)
     return UploadResponse(analysis_id=analysis_id, status="processing")
 
 

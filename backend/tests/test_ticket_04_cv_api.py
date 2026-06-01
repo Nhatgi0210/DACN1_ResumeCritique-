@@ -214,7 +214,7 @@ def test_upload_returns_processing_response_under_500ms(
     analysis_id = UUID(payload["analysis_id"])
     assert scheduled_tasks == [
         (
-            cv_route.run_pipeline_stub,
+            cv_route.run_pipeline_v2,
             (analysis_id, b"%PDF-1.4 test resume", "application/pdf"),
             {},
         ),
@@ -422,11 +422,11 @@ def test_upload_sends_file_to_storage_and_persists_object_name(
         )
         return "cv/test_resume.pdf"
 
-    async def fake_run_pipeline_stub(*args) -> None:  # noqa: ANN002
+    async def fake_run_pipeline_v2(*args) -> None:  # noqa: ANN002
         return None
 
     monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
-    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+    monkeypatch.setattr(cv_route, "run_pipeline_v2", fake_run_pipeline_v2)
 
     response = client.post(
         "/api/cv/upload",
@@ -459,12 +459,12 @@ def test_upload_stores_file_in_minio(
     from app.config import get_settings
     from app.services.storage import get_storage_service
 
-    async def fake_run_pipeline_stub(*args) -> None:  # noqa: ANN002
+    async def fake_run_pipeline_v2(*args) -> None:  # noqa: ANN002
         return None
 
     get_settings.cache_clear()
     get_storage_service.cache_clear()
-    monkeypatch.setattr(cv_route, "run_pipeline_stub", fake_run_pipeline_stub)
+    monkeypatch.setattr(cv_route, "run_pipeline_v2", fake_run_pipeline_v2)
 
     response = client.post(
         "/api/cv/upload",
@@ -565,7 +565,7 @@ def test_upload_rejects_file_over_size_limit(
     assert storage_called is False
 
 
-def test_pipeline_stub_transitions_status_to_error_on_failure(
+def test_pipeline_v2_transitions_status_to_error_on_failure(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -583,7 +583,7 @@ def test_pipeline_stub_transitions_status_to_error_on_failure(
     monkeypatch.setattr(cv_route, "update_progress", failing_update_progress)
 
     run_async(
-        cv_route.run_pipeline_stub(
+        cv_route.run_pipeline_v2(
             analysis_id,
             b"%PDF-1.4 pipeline failure",
             "application/pdf",
@@ -603,7 +603,7 @@ def test_pipeline_stub_transitions_status_to_error_on_failure(
     assert payload["error_message"]
 
 
-def test_pipeline_stub_transitions_status_to_done(
+def test_pipeline_v2_transitions_status_to_done_and_stub_keeps_legacy_signature(
     client: TestClient,
 ) -> None:
     from app.api.routes import cv as cv_route
@@ -619,7 +619,7 @@ def test_pipeline_stub_transitions_status_to_done(
             "Python, FastAPI",
         ]
     )
-    run_async(cv_route.run_pipeline_stub(analysis_id, cv_bytes, DOCX_CONTENT_TYPE))
+    run_async(cv_route.run_pipeline_v2(analysis_id, cv_bytes, DOCX_CONTENT_TYPE))
 
     cv_upload = run_async(_fetch_cv_upload(analysis_id))
     assert cv_upload.status == "done"
@@ -635,3 +635,13 @@ def test_pipeline_stub_transitions_status_to_done(
         "step_label": "Hoàn tất phân tích CV.",
         "error_message": None,
     }
+
+    legacy_analysis_id = uuid4()
+    run_async(_insert_cv_upload(legacy_analysis_id))
+
+    run_async(cv_route.run_pipeline_stub(legacy_analysis_id))
+
+    legacy_cv_upload = run_async(_fetch_cv_upload(legacy_analysis_id))
+    assert legacy_cv_upload.status == "done"
+    assert legacy_cv_upload.cv_json is None
+    assert legacy_cv_upload.progress_json is None
