@@ -4,7 +4,7 @@ const SKILL_GROUPS = [
   ["languages", "Ngôn ngữ"],
   ["frameworks", "Frameworks"],
   ["databases", "Cơ sở dữ liệu"],
-  ["cloud_devops", "Cloud/DevOps"],
+  ["cloud_devops", "Cloud / DevOps"],
   ["tools", "Công cụ"],
   ["other", "Khác"],
 ];
@@ -123,8 +123,10 @@ export default function ResultPage({ uploadState }) {
                 <p className="mt-2 text-slate-700">Sắp ra mắt...</p>
               </div>
               <div className="rounded-lg border border-dashed border-slate-300 bg-white p-5">
-                <h2 className="text-xl font-semibold">Feedback</h2>
-                <p className="mt-2 text-slate-700">Sắp ra mắt...</p>
+                <h2 className="text-xl font-semibold">Phản hồi</h2>
+                <p className="mt-2 text-slate-700">
+                  Phần phản hồi sẽ được bổ sung ở giai đoạn sau.
+                </p>
               </div>
             </section>
 

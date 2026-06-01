@@ -75,7 +75,8 @@ describe("ResultPage", () => {
     expect(screen.getAllByText("React")).toHaveLength(3);
     expect(screen.getByText("Cơ sở dữ liệu")).toBeInTheDocument();
     expect(screen.getByText("PostgreSQL")).toBeInTheDocument();
-    expect(screen.getByText("Cloud/DevOps")).toBeInTheDocument();
+    expect(screen.getByText("Cloud / DevOps")).toBeInTheDocument();
+    expect(screen.queryByText("Cloud/DevOps")).not.toBeInTheDocument();
     expect(screen.getByText("Docker")).toBeInTheDocument();
     expect(screen.getByText("Công cụ")).toBeInTheDocument();
     expect(screen.getByText("Git")).toBeInTheDocument();
@@ -94,21 +95,42 @@ describe("ResultPage", () => {
     expect(screen.queryByText(/"analysis_id"/)).not.toBeInTheDocument();
   });
 
-  it("shows a Vietnamese error state with a retry button", () => {
+  it("shows the result error state with a retry button when analysis status is error", () => {
     const retry = vi.fn();
     renderResultPage({
       result: {
         analysis_id: "analysis-error",
         status: "error",
       },
-      error: "Không thể trích xuất text từ CV scan.",
+      error: null,
       retry,
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Không thể hiển thị kết quả phân tích CV.",
     );
-    expect(screen.getByText("Không thể trích xuất text từ CV scan.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Đã xảy ra lỗi khi phân tích CV."),
+    ).toBeInTheDocument();
+
+    const retryButton = screen.getByRole("button", { name: "Thử lại" });
+    fireEvent.click(retryButton);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the upload error state with a retry button when upload state has an error", () => {
+    const retry = vi.fn();
+    renderResultPage({
+      result: null,
+      error: "lỗi mạng",
+      retry,
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Không thể hiển thị kết quả phân tích CV.",
+    );
+    expect(screen.getByText("lỗi mạng")).toBeInTheDocument();
 
     const retryButton = screen.getByRole("button", { name: "Thử lại" });
     fireEvent.click(retryButton);
@@ -123,8 +145,11 @@ describe("ResultPage", () => {
       screen.getByRole("heading", { name: "Điểm số" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Feedback" }),
+      screen.getByRole("heading", { name: "Phản hồi" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Sắp ra mắt...")).toHaveLength(2);
+    expect(screen.getByText("Sắp ra mắt...")).toBeInTheDocument();
+    expect(
+      screen.getByText("Phần phản hồi sẽ được bổ sung ở giai đoạn sau."),
+    ).toBeInTheDocument();
   });
 });
