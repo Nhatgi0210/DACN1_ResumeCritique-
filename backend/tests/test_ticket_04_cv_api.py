@@ -341,6 +341,10 @@ def test_upload_pipeline_parses_cv_and_result_endpoint_returns_cv_json(
     assert status_response.status_code == 200, status_response.text
     assert status_response.json()["status"] == "done"
 
+    cv_upload = run_async(_fetch_cv_upload(analysis_id))
+    assert cv_upload.cv_json["contact"]["email"] == "nguyen@example.com"
+    assert cv_upload.cv_json["projects"][0]["name"] == "Resume Analyzer"
+
     result_response = client.get(f"/api/cv/{analysis_id}")
 
     assert result_response.status_code == 200, result_response.text
