@@ -270,41 +270,90 @@ Hãy review theo code-review stance: findings trước, ưu tiên bug/regression
 
 ## 11. Tiêu chí review theo loại ticket
 
-Backend API ticket:
-- Correctness: request validation, response shape khớp PRD
-- Error handling: pipeline fail → status="error",
-  error_message rõ ràng
-- Security: không hardcode secret, input sanitized
-- DB: transaction đúng chỗ, không N+1 query
+Nguồn bắt buộc khi review: Acceptance Criteria trong ticket kanban tương ứng, PRD Section 4/5/6/7/9, `.cursorrules`, `CONVENTIONS.md`, và các lỗi đã từng phải fix trong TICKET-01 đến TICKET-08. Không approve checklist chỉ nói "khớp PRD" nếu chưa chỉ ra field/schema/section cụ thể.
 
-Backend ML ticket:
-- Output shape và value range đúng spec
-- Không duplicate logic từ parser/taxonomy
-- Singleton pattern đúng (@lru_cache)
-- Test dùng fixture thật, không mock toàn bộ
+Infrastructure / Docker ticket (`TICKET-01`, `TICKET-23`, `TICKET-24`):
+- Dev compose phải có đúng 4 service `frontend`, `backend`, `db`, `minio`; `db` là PostgreSQL 15, MinIO expose API `9000` và console `9001`, service names khớp PRD Section 6 (`DATABASE_URL` host `db`, `MINIO_ENDPOINT=minio:9000`).
+- `backend` chỉ start sau DB/MinIO healthcheck hợp lý; `GET /health` trả đúng `{"status":"ok"}`; hot reload dev phải được kiểm bằng behavior/logs, không chỉ inspect YAML. Lỗi TICKET-01 đã defer runtime integration sang `TICKET-22`, nên review phải ghi rõ phần nào đã test thật và phần nào đang defer có ticket.
+- `.env.example`, `backend/app/config.py`, README phải bao đủ 17 biến PRD Section 6; `JWT_SECRET_KEY` min 32 chars, `GEMINI_MODEL=gemini-2.0-flash`, không commit `.env`.
+- Production compose/Dockerfile không mount source code, build FE static bằng nginx/proxy `/api`, copy `.joblib` artifacts vào backend image, và `docker-compose -f docker-compose.prod.yml up` phải có checklist/manual evidence trên máy mới.
 
-Backend Storage ticket:
-- Cleanup test object sau khi chạy
-- Idempotency: gọi 2 lần không crash
-- Error khi service down: log warning, không crash
+DB / Migration ticket (`TICKET-02`):
+- Schema phải khớp kanban TICKET-02 và PRD Section 5/10.3: `users`, `cv_uploads`, `feedback_results`, `cluster_profiles`, `rewrites`; `progress_json`, `cv_json`, `scores`, `ml_result`, `feedback`, `jd_match`, `top_skills` là JSONB; `feature_vector` là float array; indexes `idx_cv_uploads_user_id`, `idx_cv_uploads_created_at DESC`, `idx_feedback_cv_id`.
+- Mọi field thời gian hiện tại/tương lai (`created_at`, `updated_at`, `expires_at`, `analyzed_at`) dùng SQLAlchemy `DateTime(timezone=True)` để map PostgreSQL `timestamp with time zone`; đây là lỗi review TICKET-02 đã từng fix.
+- FK `feedback_results.cv_upload_id` và `rewrites.cv_upload_id` phải `ON DELETE CASCADE`; test phải insert parent + child rồi delete parent để chứng minh behavior thật, không chỉ đọc metadata.
+- Migration reversible: `alembic upgrade head`, `downgrade -1`, rồi upgrade lại từ DB test sạch; test reset DB phải guard tên DB chứa `test` và raise lỗi rõ nếu không.
 
-Frontend hook ticket:
-- Cleanup khi unmount: mounted ref, AbortController,
-  clear timer
-- Retry giữ lại file trong state
-- Polling: max polls, timeout, stop khi done/error
+Storage / MinIO service ticket (`TICKET-03`):
+- `upload_file()` lưu object dưới prefix `cv/...` và trả raw object name để DB lưu vào `file_url`; chỉ `get_file_url(object_name)` mới trả presigned URL 1 giờ. Không đổi semantic này nếu không sync PRD/HANDOFF.
+- `ensure_bucket_exists()` idempotent và khi MinIO tạm down phải log `warning` kèm `exc_info=True`, không crash startup; nhưng upload vẫn gọi ensure lại trước `put_object`.
+- Test upload/get/delete phải thao tác MinIO thật khi có test env và cleanup object sau test; `delete_file()` với object thiếu không được làm test suite fail ngoài ý muốn.
+- Config chỉ đọc `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`, `MINIO_USE_SSL` qua `config.py`; không hardcode credential/bucket.
 
-Frontend UI ticket:
-- Vietnamese copy đúng
-- Loading/error/empty state đủ 3 trạng thái
-- Button disable khi đang xử lý
-- Test mock useUpload, không gọi API thật
+Backend API upload/status/result ticket (`TICKET-04`, `TICKET-10`, `TICKET-14`, `TICKET-17` phần `GET /api/cv/{id}`):
+- `POST /api/cv/upload` phải nhận `multipart/form-data` gồm `file` và optional `jd_text`, chỉ PDF/DOCX, max `MAX_UPLOAD_SIZE_MB`, trả trong < 500ms đúng PRD Section 4: `{ "analysis_id": "uuid", "status": "processing" }`; `UploadResponse.status` dùng `Literal["processing"]`.
+- Khi insert `cv_uploads`, `status` ban đầu là `"pending"` và `progress_json` ban đầu đúng PRD implementation note Section 5.4: `{current_step:0, step_label:"Đang chuẩn bị...", error_message:null}`.
+- `GET /api/cv/{analysis_id}/status` phải dùng `StatusResponse.status` Literal `"pending" | "processing" | "done" | "error"`, trả `current_step`, `step_label`, `error_message` theo PRD Section 4; unknown id trả 404.
+- Pipeline fail phải được wrap `try/except`, set `status="error"` và giữ `progress_json.error_message` tiếng Việt rõ ràng; pipeline done phải set `progress_json = NULL`. Đây là lỗi review TICKET-04/TICKET-07 đã từng fix.
+- `GET /api/cv/{id}` phải nói rõ đang ở phase nào: TICKET-10 trả parse result có `cv_json` theo PRD Section 5.4; TICKET-14 trả `scores` + `ml_result` theo Section 5.2; TICKET-17 trả full `AnalysisResult` gồm `feedback` Section 5.1 và `jd_match` Section 5.3 hoặc `null`.
 
-DB/Migration ticket:
-- Behavior test thật (không chỉ check metadata)
-- Cascade test: delete parent → child bị xóa
-- Migration reversible: upgrade → downgrade → upgrade
-- Guard test DB: từ chối nếu tên không chứa "test"
+Rewrite / Auth API ticket (`TICKET-18`, `TICKET-19`):
+- Rewrite request/response phải khớp PRD Section 4: `section` Literal `"experience" | "projects" | "skills" | "summary"`, `original_text` 10-500 chars, `format` `"STAR" | "action-verb" | "concise"`, response `{rewrite_id, rewritten_text}`.
+- Rewrite rate limit là DB count theo `analysis_id`: 10 lần đầu OK, lần 11 trả 429 với message tiếng Việt `"Đã đạt giới hạn 10 lần viết lại"`; integration test phải kiểm đủ 10 OK + 1 fail.
+- Auth phải khớp PRD Section 4 và D-15: register/login trả `access_token`, `refresh_token`, `token_type:"bearer"`; access 30 phút, refresh 7 ngày, JWT HS256, secret/algorithm chỉ lấy từ config.
+- `GET /api/user/history` required Bearer token, response items đúng PRD Section 4 (`analysis_id`, `created_at`, `overall_score`, `predicted_role`, `predicted_level`, `file_name`); không cho guest xem history.
+
+Parser ticket (`TICKET-07`):
+- Output của `parse_cv_to_json()` phải đủ đúng PRD Section 5.4, bao gồm `contact`, `summary`, `skills.languages/frameworks/databases/cloud_devops/tools/other`, `experience`, `projects`, `education`, `certifications`, `raw_text`.
+- PDF/DOCX thật đều phải có behavior test; CV scan raise `ParseError` message `"Không thể trích xuất text từ CV scan"`, PDF encrypted/protected có `"mã hóa"` hoặc `"bảo vệ"`, PDF rỗng/corrupt có `"file PDF không hợp lệ hoặc bị hỏng"`.
+- Heading tiếng Việt có dấu và không dấu phải parse được cho `Giới thiệu/Gioi thieu`, `Kỹ năng/Ky nang`, `Kinh nghiệm/Kinh nghiem`, `Dự án/Du an`, `Học vấn/Hoc van`, `Chứng chỉ/Chung chi`; đây là lỗi review TICKET-07 đã từng fix.
+- Skill ngoài taxonomy trong mục Skills như `ROS`, `Julia`, `Simulink` phải vào `skills.other`, không bị drop và không làm parser crash.
+
+Skill taxonomy / feature builder ticket (`TICKET-08`, `TICKET-09`):
+- `it_skills.json` phải có đúng 5 category PRD Section 5.3/5.4 dùng chung: `languages`, `frameworks`, `databases`, `cloud_devops`, `tools`; mỗi category >= 50 entries theo TICKET-08 AC, entry có thể là string hoặc alias list với alias đầu là canonical.
+- `SkillTaxonomy` và các singleton khác dùng `@lru_cache(maxsize=1)`; startup hiện tại chỉ validate `get_skill_taxonomy()` theo scope TICKET-08, còn `recover_stuck_jobs()`/`get_model_registry()` là phase sau có TODO rõ.
+- `normalize_skill("ReactJS") -> ("React","frameworks")`, unknown -> `(raw,"other")`; fuzzy chỉ là fallback sau explicit aliases, không dùng alias ngắn < 4 ký tự làm fuzzy candidate để tránh bug kiểu `"Ro"` match `"R"`.
+- `build_feature_vector(cv_json)` phải luôn trả `np.ndarray` shape `(80,)`, mọi value trong `[0,1]`; layout hiện tại là indices `0..74` cho 5 category x 15 skill slots, `75` diversity, `76` experience months, `77` job count, `78` internship flag, `79` project strength.
+- Feature builder import taxonomy singleton, không tự load JSON và không duplicate parser logic; `ReactJS` và `React` cho vector giống nhau; CV không có mục Skills vẫn ra vector hợp lệ.
+
+ML training / model registry / analyzer ticket (`TICKET-12`, `TICKET-13`, `TICKET-14`):
+- Notebooks phải theo PRD D-01/D-02/D-04/D-05: 400-500 CV IT sạch, label level từ years (`<2` Junior, `2-5` Mid-level, `>=5` Senior, intern/fresher override), PCA 80->15, KMeans k=6, Logistic Regression role classifier.
+- Artifacts trong `backend/app/ml/artifacts/` phải đủ `pca_model.joblib`, `kmeans_model.joblib`/`KMeansBundle.joblib` theo naming đã chốt trong ticket, `role_classifier.joblib`, và training data/metadata cần thiết; notebook ghi Silhouette >= 0.3 và F1 >= 0.7.
+- `KMeansBundle` phải lưu model + `cluster_names` + `top_skills` top 10/cluster; `sync_cluster_profiles.py` idempotent `ON CONFLICT DO UPDATE` và sau chạy DB `cluster_profiles` có data.
+- `ModelRegistry` fail fast với `RuntimeError: Missing artifact: xxx.joblib`; startup order đầy đủ ở TICKET-13 là `recover_stuck_jobs()` -> `get_skill_taxonomy()` -> `get_model_registry()` -> start APScheduler.
+- ML pipeline TICKET-14 phải lưu `cv_json`, `feature_vector`, `scores.overall/skills/experience/projects`, `ml_result.predicted_role/role_confidence/predicted_level/cluster_id/cluster_name/cluster_description/benchmark_percentile` đúng PRD Section 5.2; fail graceful với status error.
+
+LLM / feedback pipeline ticket (`TICKET-16`, `TICKET-17`):
+- Gemini client dùng `httpx` async, đọc `GEMINI_API_KEY` và `GEMINI_MODEL=gemini-2.0-flash` từ config, gửi `response_mime_type: "application/json"`, retry 3 lần khi 429/500, log/lưu `token_count`.
+- `compress_cv_for_prompt()` phải giữ đúng PRD D-11: `summary`, `skills`, `experience[].title + bullet_points`, `projects[].name + tech_stack + description`; bỏ `contact`, `github_url`, `live_url`, `education.gpa`.
+- Prompt/parser/schema phải khớp PRD Section 5.1: required `overall_comment`, `overall_score_breakdown.skills/experience/projects`, `by_section.skills/experience/projects`, `missing_keywords`, `ats_tips`, `next_steps`; thiếu required field phải raise `FeedbackParseError`, không silently default.
+- Full pipeline TICKET-17 trả `FeedbackSchema` thật và `JDMatchSchema` Section 5.3 khi có JD: `match_score`, `match_by_category.languages/frameworks/databases/cloud_devops/tools`, `missing_keywords`, `irrelevant_keywords`.
+
+Frontend hook ticket (`TICKET-05`, `TICKET-20` hook phần auth):
+- `useUpload.upload(file, jdText)` POST multipart, lưu `analysisId`, giữ `file` và `jdText` trong state để `retry()` upload lại không cần chọn file.
+- Polling đúng PRD D-06 và CONVENTIONS: mỗi 3000ms, max 20 lần, timeout 60s; stop khi `done` hoặc `error`; khi `done` fetch `GET /api/cv/{id}`; khi server error dùng `error_message`.
+- Cleanup khi unmount phải có `mounted` ref, `AbortController` cho upload/status/result request, clear timer, và test chứng minh không set state/schedule poll sau unmount. Đây là lỗi review TICKET-05 đã từng fix.
+- `useAuth` phải lưu/refresh token theo D-15, logout clear state, protected request gửi Bearer token, refresh failure đưa user về trạng thái guest.
+
+Frontend UI ticket (`TICKET-06`, `TICKET-11`, `TICKET-15`, `TICKET-20`, `TICKET-21`, `TICKET-26`):
+- UI copy người dùng thấy phải là tiếng Việt có dấu khi file đang dùng Unicode; không để text kỹ thuật kiểu `"Processing {analysisId}"` hoặc `"Progress"` lọt ra UI chính. Lỗi này đã từng bị fix ở TICKET-06.
+- ProcessingPage map `current_step` PRD Section 4 chính xác: 1->25%, 2->50%, 3->75%, 4->100%; hiển thị server `step_label`, error toast/inline + retry, done navigate ResultPage.
+- ResultPage theo phase: TICKET-11 render `cv_json` skills/experience/projects; TICKET-15 render `scores` + `ml_result` (`ScoreRing`, `ScoreBar`, `ClusterBadge`, benchmark); TICKET-21 render `FeedbackSchema` (`FeedbackCard`, `missing_keywords`, `next_steps`) và rewrite flow.
+- Loading/error/empty state phải có thật cho upload/processing/result/history; button disable khi đang xử lý; test UI mock hook/API boundary, nhưng phải assert behavior/rendered text/progress, không chỉ component tồn tại.
+- TICKET-26 drag & drop: PDF/DOCX drop upload bình thường, `.exe` reject với lỗi format tiếng Việt, border highlight khi drag hover; không phá input file/accessibility hiện có.
+
+Cleanup / Scheduler ticket (`TICKET-CLEANUP`):
+- Job query đúng PRD D-09/TICKET-CLEANUP: `cv_uploads.created_at < now - 24h`; guest (`user_id IS NULL`) xóa file MinIO + DB row, logged-in chỉ xóa file và set `file_url = NULL` để History còn row.
+- `try/except` per-record: một MinIO/DB lỗi log warning và job tiếp tục record kế tiếp; log tổng `"Cleanup: deleted X files, kept Y records"`.
+- Register bằng APScheduler in-process trong startup sau các validation D-13; dùng `CLEANUP_HOUR` từ config, không thêm Celery/Redis.
+- Test phải tạo guest/logged-in records thật và verify DB state + storage call, không chỉ test function được gọi.
+
+Testing / documentation ticket (`TICKET-22`, `TICKET-25`, docs sync):
+- Test phải bám PRD Section 9: parser 20+ CV thật và edge cases, feature builder shape/range/fuzzy/other, ML pipeline PCA/KMeans/role classifier, API upload/rewrite/auth response body + status code.
+- Review test quality phải bắt lỗi "chỉ check YAML/metadata" trừ khi ticket ghi rõ defer infrastructure runtime sang TICKET-22; mọi logic/user-facing bug không được defer.
+- Manual checklist của TICKET-22 phải ghi evidence cho Docker startup, missing `.joblib` fail fast, corrupt `it_skills.json`, full browser smoke từng VS.
+- Báo cáo/slide phải lấy số F1/Silhouette từ notebook thật, architecture FE -> BE -> ML/LLM -> DB -> MinIO, và screenshot/demo từ app đang chạy; không tự bịa số liệu.
+- Khi review fix tạo quyết định implementation mới, PRD/HANDOFF phải sync cùng commit hoặc có ticket docs rõ ràng.
 
 ## Snapshot code hiện tại
 
@@ -356,11 +405,11 @@ Prompt review Claude viết ra phải có đủ:
 Ví dụ prompt Claude viết cho `TICKET-09`:
 
 ```text
-Bạn là senior code reviewer. Đọc kanban/TICKET-09-11.md (phần TICKET-09) và review 4 commit gần nhất trên branch này theo tiêu chí Backend ML ticket trong HANDOFF.md:
-- Output shape và value range đúng spec (80,) và [0,1]
-- Không duplicate logic từ parser/taxonomy
-- Singleton pattern đúng
-- Test dùng fixture thật, không mock toàn bộ
+Bạn là senior code reviewer. Đọc kanban/TICKET-09-11.md (phần TICKET-09) và review 4 commit gần nhất trên branch này theo tiêu chí Skill taxonomy / feature builder ticket trong HANDOFF.md:
+- `build_feature_vector(cv_json)` luôn trả `np.ndarray` shape `(80,)`, mọi value trong `[0,1]`
+- Layout vector đúng: `0..74` skill slots, `75` diversity, `76` experience months, `77` job count, `78` internship flag, `79` project strength
+- Import `SkillTaxonomy` singleton, không tự load JSON và không duplicate parser logic
+- `ReactJS` và `React` cho vector giống nhau; CV không có mục Skills vẫn ra vector hợp lệ
 
 Tự chạy:
 git diff HEAD~4 HEAD
