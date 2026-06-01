@@ -6,6 +6,7 @@ from io import BytesIO
 from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
+import fitz
 import pytest
 from docx import Document
 from fastapi.testclient import TestClient
@@ -354,6 +355,45 @@ def test_upload_pipeline_parses_cv_and_result_endpoint_returns_cv_json(
     assert "FastAPI" in payload["cv_json"]["skills"]["frameworks"]
     assert payload["cv_json"]["experience"][0]["title"] == "Backend Developer"
     assert payload["cv_json"]["projects"][0]["name"] == "Resume Analyzer"
+
+
+def test_upload_scan_cv_sets_status_error_with_clear_parse_message(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import cv as cv_route
+
+    async def fake_upload_file(
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        return f"cv/test_{filename}"
+
+    monkeypatch.setattr(cv_route.storage, "upload_file", fake_upload_file)
+
+    document = fitz.open()
+    document.new_page()
+    scan_pdf_bytes = document.tobytes()
+    document.close()
+
+    response = client.post(
+        "/api/cv/upload",
+        files={"file": ("scan.pdf", scan_pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 200, response.text
+    analysis_id = response.json()["analysis_id"]
+
+    status_response = client.get(f"/api/cv/{analysis_id}/status")
+
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json() == {
+        "status": "error",
+        "current_step": 1,
+        "step_label": "Không thể xử lý CV.",
+        "error_message": "Không thể trích xuất text từ CV scan",
+    }
 
 
 def test_upload_sends_file_to_storage_and_persists_object_name(
