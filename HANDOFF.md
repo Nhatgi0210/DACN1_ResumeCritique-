@@ -56,7 +56,15 @@ Trước khi code:
 - Kiểm tra git status và commit history
 
 Yêu cầu:
-- Làm TDD theo từng Acceptance Criteria
+- TDD bắt buộc — với mỗi AC:
+  1. Viết test mới → chạy pytest/npm test →
+     xác nhận FAILED (red step thật)
+  2. Viết code tối thiểu để pass
+  3. Chạy lại → xác nhận PASSED (green)
+  4. Nếu test pass ngay lần đầu mà chưa có code →
+     test đang check sai thứ, viết lại test
+  5. Báo cáo cuối ghi rõ: AC nào có red step thật,
+     AC nào không có và lý do tại sao
 - Chạy test phù hợp trước khi báo done
 - Commit sau mỗi AC đã pass
 - Không revert thay đổi không phải của mình
