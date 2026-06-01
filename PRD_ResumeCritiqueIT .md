@@ -379,6 +379,20 @@ cv_json {
 }
 ```
 
+**Implementation notes đã code (VS-1 / baseline):**
+- Tất cả field thời gian trong ORM hiện tại (`created_at`; về sau nếu thêm `updated_at`, `expires_at`, `analyzed_at`) bắt buộc dùng `DateTime(timezone=True)` để map sang PostgreSQL `timestamp with time zone`.
+- API response schema cho status dùng `typing.Literal`: `UploadResponse.status` chỉ nhận `"processing"`; `StatusResponse.status` chỉ nhận `"pending" | "processing" | "done" | "error"`.
+- `cv_json.skills.other` không để trống mặc định nếu parser thấy kỹ năng ngoài taxonomy; các skill chưa nhận ra như `ROS`, `Julia`, `Simulink` được đưa vào bucket này.
+- Khi insert `cv_uploads` từ `POST /api/cv/upload`, `progress_json` có initial value:
+  ```json
+  {
+    "current_step": 0,
+    "step_label": "Đang chuẩn bị...",
+    "error_message": null
+  }
+  ```
+- Đính chính D-07 theo code hiện tại: khi pipeline `done`, `progress_json = NULL`; khi pipeline `error`, `progress_json` giữ payload lỗi để `/status` trả được `error_message` rõ ràng.
+
 ---
 
 ## 6. Environment Variables
@@ -428,6 +442,11 @@ STUCK_JOB_TIMEOUT_MINUTES=5
 # Thời gian tối đa một job "processing" trước khi bị recover_stuck_jobs() reset
 ```
 
+**Implementation verification (đã đối chiếu với code hiện tại):**
+- `backend/app/config.py` (`Settings`) và `.env.example` đang khớp 17 biến: `DATABASE_URL`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`, `MINIO_USE_SSL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `GITHUB_TOKEN`, `BACKEND_CORS_ORIGINS`, `MAX_UPLOAD_SIZE_MB`, `CLEANUP_HOUR`, `STUCK_JOB_TIMEOUT_MINUTES`.
+- `Settings.model_config` đọc `.env` và `../.env`, `extra="ignore"`, `case_sensitive=True`; `.env.example` không có biến thừa so với `Settings` tại thời điểm sync này.
+- `JWT_SECRET_KEY` được validate bằng `Field(min_length=32)`. Các biến có default trong code vẫn phải tiếp tục xuất hiện trong `.env.example` để docker/dev onboarding đồng nhất.
+
 **Checklist trước khi `docker-compose up` lần đầu:**
 - [ ] `GEMINI_API_KEY` đã được điền
 - [ ] `JWT_SECRET_KEY` đã được generate (không để mặc định)
@@ -475,6 +494,19 @@ STUCK_JOB_TIMEOUT_MINUTES=5
 | D-14 | Skill normalization | `rapidfuzz` + lookup table auto-generated từ taxonomy khi startup. Fuzzy match là fallback. Skill không nhận ra → bucket `"other"` trong `cv_json.skills`. |
 | D-15 | JWT Auth timing | Implement **cuối Phase 3**. Scope: `register + login + refresh + get_current_user + get_optional_user`. Access 30 phút, refresh 7 ngày. Không implement token blacklist. |
 | D-16 | APScheduler | **In-process trong FastAPI.** Khởi động trong `app.on_event("startup")`. Restart server = restart scheduler. Đủ cho Monolith Modular scope đồ án. |
+
+**Đính chính implementation hiện tại:** `app/main.py` trong baseline hiện mới gọi `ensure_bucket_exists()` ở startup. Các bước còn lại của D-13 và APScheduler D-16 vẫn là quyết định kiến trúc cho phase sau, chưa được implement đầy đủ trong code hiện tại.
+
+### 7.5 Decisions đã phát sinh từ implementation hiện tại
+
+| # | Quyết định | Chi tiết |
+|---|-----------|----------|
+| D-17 | CORS middleware order | Trong `app/main.py`, `CORSMiddleware` được add trước `app.include_router(...)`. Thứ tự này giữ CORS headers áp dụng cho toàn bộ API route, bao gồm `/api/cv/*`. |
+| D-18 | MinIO bucket startup không crash app | `ensure_bucket_exists()` bắt exception và log `warning` kèm `exc_info=True` thay vì làm FastAPI crash khi MinIO tạm thời unavailable. Upload vẫn gọi lại `ensure_bucket_exists()` trước `put_object`. |
+| D-19 | React upload hook chống update sau unmount | `useUpload.js` dùng `mounted` ref, `AbortController` riêng cho upload/status request, cleanup timer khi unmount, và abort request đang pending để tránh set state trên component đã unmount. |
+| D-20 | Unicode-aware heading normalization | `cv_parser._normalize_heading()` dùng `unicodedata.normalize("NFC", ...)`, `casefold()`, `char.isalpha()` và whitespace normalization để hỗ trợ heading có dấu tiếng Việt. |
+| D-21 | ParseError phân biệt PDF encrypted vs corrupt | PDF encrypted/protected trả message riêng (`mã hóa`/`bảo vệ`); PDF rỗng hoặc corrupt trả message `file PDF không hợp lệ hoặc bị hỏng`. API/pipeline phải giữ thông điệp này trong `error_message`. |
+| D-22 | Vietnamese section headings | Parser support cả heading tiếng Việt có dấu và không dấu cho `summary`, `skills`, `experience`, `projects`, `education`, `certifications` (`Giới thiệu`/`Gioi thieu`, `Kỹ năng`/`Ky nang`, `Kinh nghiệm`/`Kinh nghiem`, `Dự án`/`Du an`, `Học vấn`/`Hoc van`, `Chứng chỉ`/`Chung chi`). |
 
 ---
 
